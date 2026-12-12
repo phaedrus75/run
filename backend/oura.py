@@ -1,5 +1,7 @@
 """Oura OAuth only. The phone reads Oura directly; no journal data or grants are stored here."""
 
+import json
+import logging
 import os
 from http.client import HTTPException as TransportError, HTTPSConnection
 from typing import Annotated, Literal
@@ -17,6 +19,12 @@ APP_RETURN = "com.phaedrus75.runzen://oura/callback"
 PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 OURA_SCOPES = {"daily", "heartrate", "heart_health", "spo2", "workout", "session", "tag"}
 router = APIRouter(include_in_schema=False)
+log = logging.getLogger("zenrun.oura")
+
+
+def granted(raw):
+    # Oura's consent service reports requested scopes as `extapi:<scope>`.
+    return {s.removeprefix("extapi:") for s in raw.split()}
 
 
 def settings():
@@ -32,6 +40,13 @@ def settings():
             or parts.query or parts.fragment or parts.path):
         return None
     return client_id, secret, origin + CALLBACK
+
+
+def granted(raw):
+    """Oura may name scopes as `extapi:daily` and include every scope configured
+    for the application. ZenRun never calls endpoints outside OURA_SCOPES."""
+    names = {s.removeprefix("extapi:") for s in raw.split()}
+    return names & OURA_SCOPES
 
 
 def failure(status, message):
@@ -65,9 +80,8 @@ def callback(request: Request):
             or len(args.getlist("code")) > 1):
         raise failure(400, "Return to ZenRun and try connecting again.")
     result = {"state": state}
-    scopes = set(args["scope"].split()) if "scope" in args else None
-    if (code and len(code) <= 2048 and "error" not in args
-            and (scopes is None or ("daily" in scopes and scopes <= OURA_SCOPES))):
+    scopes = granted(args["scope"]) if "scope" in args else None
+    if code and len(code) <= 2048 and "error" not in args and (scopes is None or "daily" in scopes):
         result["code"] = code
         # Oura can report a subset of the requested scopes only on the redirect.
         if scopes:
@@ -146,10 +160,8 @@ def token(body: Annotated[Exchange | Refresh, Body(discriminator="grant_type")],
         grant = Grant.model_validate_json(data)
     except ValidationError:
         raise failure(502, "Oura could not complete sign-in.") from None
-    scopes = set(grant.scope.split()) if grant.scope is not None else None
-    if grant.token_type.lower() != "bearer" or (
-        scopes is not None and ("daily" not in scopes or not scopes <= OURA_SCOPES)
-    ):
+    scopes = granted(grant.scope) if grant.scope is not None else None
+    if grant.token_type.lower() != "bearer" or (scopes is not None and "daily" not in scopes):
         raise failure(403, "Allow daily summaries to connect Oura.")
     result = dict(access_token=grant.access_token.get_secret_value(),
                   refresh_token=grant.refresh_token.get_secret_value(), expires_in=grant.expires_in)

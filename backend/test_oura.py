@@ -71,7 +71,9 @@ class OuraTests(unittest.TestCase):
         self.assertEqual(parse_qs(location.query), {"state": ["from-phone"], "code": ["code+&"], "scope": ["daily"]})
         partial = request(state="from-phone", code="accepted", scope="spo2 daily")
         self.assertEqual(parse_qs(urlsplit(partial.headers["location"]).query)["scope"], ["daily spo2"])
-        blocked = request(state="from-phone", code="unused", scope="daily email")
+        extra = request(state="from-phone", code="accepted", scope="extapi:daily extapi:email personal")
+        self.assertEqual(parse_qs(urlsplit(extra.headers["location"]).query)["scope"], ["daily"])
+        blocked = request(state="from-phone", code="unused", scope="email personal")
         self.assertNotIn("unused", blocked.headers["location"])
         self.assertEqual(response.headers["referrer-policy"], "no-referrer")
         denied = request(state="from-phone", error="access_denied", code="unused")
@@ -102,7 +104,13 @@ class OuraTests(unittest.TestCase):
                 result = self.client.post("/me/oura/token", json=body, headers=self.login)
                 self.assertEqual(result.status_code, 200)
                 self.assertEqual(result.json()["scopes"], sorted(scope.split()))
-        for scope in ("daily personal", "daily email", "heartrate", "daily unknown"):
+        # Applications configured with every scope can return more than ZenRun requested.
+        everything = "extapi:email extapi:personal extapi:daily extapi:heartrate extapi:workout unknown"
+        self.answer.read.return_value = json.dumps(dict(self.grant, token_type="bearer", scope=everything)).encode()
+        result = self.client.post("/me/oura/token", json=self.exchange, headers=self.login)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["scopes"], ["daily", "heartrate", "workout"])
+        for scope in ("heartrate", "email personal", "extapi:email"):
             self.answer.read.return_value = json.dumps(dict(self.grant, token_type="bearer", scope=scope)).encode()
             self.assertEqual(self.client.post("/me/oura/token", json=self.exchange, headers=self.login).status_code, 403)
 
