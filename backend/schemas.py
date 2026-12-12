@@ -133,6 +133,7 @@ class RunCreate(BaseModel):
     # subsequent imports of the same workout and badge it in the UI.
     source: Optional[str] = Field(None, description="live | apple_health | manual")
     external_id: Optional[str] = Field(None, description="Upstream UUID (e.g. HKWorkout.uuid) for dedupe")
+    confirm_distinct: bool = Field(False, strict=True)
     # 📈 Workout enrichment metrics — see models.Run for the layout
     # of each field. All optional; set by HealthKit imports today,
     # by the native GPS tracker tomorrow.
@@ -225,6 +226,7 @@ class RunResponse(BaseModel):
     # small Apple Health pill on the detail screen.
     source: Optional[str] = "live"
     external_id: Optional[str] = None
+    agent_name: Optional[str] = None
 
     # 📈 Workout enrichment — see models.Run.* for shapes. Each field
     # is None for runs that pre-date the import flow and for indoor

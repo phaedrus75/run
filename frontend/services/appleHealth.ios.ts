@@ -71,6 +71,7 @@ import {
   type WorkoutEvent,
   type WorkoutEventType,
 } from './workoutMetrics';
+import { importDistanceKm, matchAgentActivity } from './agentImport';
 import type {
   HealthActivityType,
   ImportableWorkout,
@@ -303,9 +304,15 @@ export async function listImportableWorkouts(
   try {
     const existing = await healthImportApi.listImportedIds(SOURCE);
     const taken = new Set(existing.external_ids);
-    return projected.filter((w) => !taken.has(w.uuid));
-  } catch (err) {
-    console.warn('[appleHealth] dedupe lookup failed:', err);
+    const remaining = projected.filter((w) => !taken.has(w.uuid));
+    // No HealthKit data leaves the device during duplicate detection.
+    if (existing.agent_activities?.length) {
+      for (const w of remaining) {
+        w.agentMatch = matchAgentActivity(w, existing.agent_activities);
+      }
+    }
+    return remaining;
+  } catch {
     return projected;
   }
 }
@@ -952,6 +959,15 @@ async function loadWorkoutMetrics(
 export async function importWorkout(
   w: ImportableWorkout,
 ): Promise<ImportResult> {
+  if (w.agentMatch?.type === 'exact') {
+    return { ok: false, reason: 'This workout is already saved.' };
+  }
+  if (w.agentMatch?.type === 'possible' && !w.agentMatch.confirmed) {
+    return { ok: false, reason: 'Confirm these are different workouts.' };
+  }
+  const confirmation = w.agentMatch?.type === 'possible' && w.agentMatch.confirmed
+    ? { confirm_distinct: true as const }
+    : {};
   if (!getAvailability()) {
     return { ok: false, reason: 'HealthKit unavailable on this device' };
   }
@@ -990,9 +1006,10 @@ export async function importWorkout(
     const category = points.length > 1 ? 'outdoor' : 'treadmill';
     try {
       const run = await runApi.create({
+        ...confirmation,
         run_type: distanceToRunType(w.distanceKm || 0),
         duration_seconds: w.durationSeconds,
-        distance_km: Number((w.distanceKm || 0).toFixed(3)),
+        distance_km: importDistanceKm(w.distanceKm),
         category,
         started_at: w.startedAt.toISOString(),
         completed_at: w.endedAt.toISOString(),
@@ -1031,8 +1048,9 @@ export async function importWorkout(
   const category = points.length > 1 ? 'outdoor' : 'indoor';
   try {
     const walk = await walkApi.create({
+      ...confirmation,
       duration_seconds: w.durationSeconds,
-      distance_km: Number((w.distanceKm || 0).toFixed(3)),
+      distance_km: importDistanceKm(w.distanceKm),
       started_at: w.startedAt.toISOString(),
       ended_at: w.endedAt.toISOString(),
       route_polyline: polyline || undefined,
@@ -1068,8 +1086,7 @@ export async function importWorkout(
  * a single user — power users with 50+ workouts hammer the rate limiter
  * otherwise.
  *
- * Returns aggregate counts; per-row errors are logged but don't stop
- * the run.
+ * Returns aggregate counts. Flagged workouts require individual review.
  */
 export async function importMany(
   workouts: ImportableWorkout[],
@@ -1078,6 +1095,10 @@ export async function importMany(
   let skipped = 0;
   let failed = 0;
   for (const w of workouts) {
+    if (w.agentMatch) {
+      skipped += 1;
+      continue;
+    }
     const res = await importWorkout(w);
     if (res.ok) imported += 1;
     else if (res.reason?.includes('already')) skipped += 1;

@@ -31,6 +31,7 @@ import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
 import { Journey, JourneyMapContext, journeyApi } from '../services/api';
+import { journeyDate, useActiveJourneyDay } from '../services/journeyDay';
 import { CoachChatSheet } from '../components/CoachChatSheet';
 import { JourneyPreviewMap } from '../components/JourneyPreviewMap';
 import { colors, radius, shadows, spacing, typography } from '../theme/colors';
@@ -75,19 +76,15 @@ interface Props {
 }
 
 function formatExpiresAt(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) return `tonight at ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  if (d.toDateString() === tomorrow.toDateString()) return 'tomorrow night';
-  return d.toLocaleDateString();
+  return journeyDate(iso).toLocaleString(undefined, {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
 }
 
 export function JourneyDetailScreen({ navigation, route }: Props) {
   const journeyId = route?.params?.journeyId ?? null;
   const [journey, setJourney] = useState<Journey | null>(null);
+  const day = useActiveJourneyDay(journey);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [notesDraft, setNotesDraft] = useState('');
@@ -389,7 +386,7 @@ export function JourneyDetailScreen({ navigation, route }: Props) {
               </Text>
               <Text style={styles.metaDot}> · </Text>
               <Text style={styles.metaItem}>
-                {journey.days_active} day{journey.days_active === 1 ? '' : 's'}
+                {journey.days_active} active day{journey.days_active === 1 ? '' : 's'}
               </Text>
               <Text style={styles.metaDot}> · </Text>
               <Text style={styles.metaItem}>{Math.round(pct)}%</Text>
@@ -401,13 +398,12 @@ export function JourneyDetailScreen({ navigation, route }: Props) {
           <View style={styles.hintCard}>
             <Ionicons name="information-circle-outline" size={16} color={colors.primary} />
             <Text style={styles.hintText}>
-              {journey.max_days <= 1
-                ? 'Today is the day. Every run and walk you save while this journey is active counts toward the line.'
-                : `You have up to ${journey.max_days} days. Every run and walk you save inside the window counts.`}
-              {journey.expires_at
+              {day == null
+                ? 'The journey window has closed.'
+                : `Day ${day} of ${journey.max_days}. Every run and walk you save inside the window counts.`}
+              {day != null && journey.expires_at
                 ? ` Window closes ${formatExpiresAt(journey.expires_at)}.`
                 : ''}
-              {journey.is_expired ? ' (window has closed)' : ''}
             </Text>
           </View>
         ) : null}
@@ -664,9 +660,9 @@ export function JourneyDetailScreen({ navigation, route }: Props) {
             </Text>
           ) : (
             <Text style={styles.footerText}>
-              Started {new Date(journey.started_at).toLocaleDateString()}
+              Started {journeyDate(journey.started_at).toLocaleDateString()}
               {journey.completed_at
-                ? `  ·  finished ${new Date(journey.completed_at).toLocaleDateString()}`
+                ? `  ·  finished ${journeyDate(journey.completed_at).toLocaleDateString()}`
                 : ''}
             </Text>
           )}

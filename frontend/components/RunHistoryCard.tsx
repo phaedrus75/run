@@ -60,6 +60,7 @@ export function RunHistoryCard({ run, onPress }: RunHistoryCardProps) {
           {run.category === 'watch' && ' ⌚'}
           {(run.photo_count ?? 0) > 0 && ` 📸${run.photo_count}`}
         </Text>
+        {!!run.agent_name && <Text style={styles.date}>Added via {run.agent_name}</Text>}
       </View>
       
       {/* Right: Pace */}

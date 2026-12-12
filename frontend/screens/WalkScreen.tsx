@@ -322,6 +322,7 @@ function WalkRow({ walk, onPress }: { walk: Walk; onPress: () => void }) {
           {walk.category === 'watch' ? ' · ⌚' : ''}
           {walk.photo_count ? ` · 📸 ${walk.photo_count}` : ''}
         </Text>
+        {!!walk.agent_name && <Text style={styles.walkRowMeta}>Added via {walk.agent_name}</Text>}
       </View>
       <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
     </Pressable>

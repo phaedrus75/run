@@ -20,7 +20,7 @@ import { API_BASE_URL } from './config';
  */
 async function apiFetch<T>(
   endpoint: string,
-  options: RequestInit = {}
+  { healthImport, ...options }: RequestInit & { healthImport?: boolean } = {}
 ): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`;
   
@@ -48,13 +48,16 @@ async function apiFetch<T>(
     const response = await fetch(url, config);
     
     if (!response.ok) {
+      if (healthImport && response.status === 409) {
+        throw new Error('A saved activity may match. Pull to refresh and review it.');
+      }
       const error = await response.json();
       throw new Error(error.detail || 'API Error');
     }
     
     return response.json();
   } catch (error) {
-    console.error(`API Error [${endpoint}]:`, error);
+    if (!healthImport) console.error(`API Error [${endpoint}]:`, error);
     throw error;
   }
 }
@@ -71,6 +74,7 @@ export interface Celebration {
 
 export interface Run {
   id: number;
+  agent_name?: string | null;
   run_type: string;
   duration_seconds: number;
   distance_km: number;
@@ -150,6 +154,7 @@ export interface ScenicRun {
 // 🚶 Walk types
 export interface Walk {
   id: number;
+  agent_name?: string | null;
   user_id: number | null;
   started_at: string | null;
   ended_at: string | null;
@@ -405,6 +410,7 @@ export const runApi = {
     // (user_id, source, external_id) to dedupe re-imports.
     source?: string;
     external_id?: string;
+    confirm_distinct?: true;
     // 📈 Optional workout enrichment metrics (HealthKit / native).
     // The `*_json` fields are JSON-stringified by the caller — see
     // `services/workoutMetrics.ts` for the canonical shapes.
@@ -418,6 +424,7 @@ export const runApi = {
     workout_events_json?: string;
   }): Promise<Run> => {
     return apiFetch('/runs', {
+      healthImport: !!run.external_id,
       method: 'POST',
       body: JSON.stringify(run),
     });
@@ -1086,6 +1093,7 @@ export const walkApi = {
     // (user_id, source, external_id) to dedupe re-imports.
     source?: string;
     external_id?: string;
+    confirm_distinct?: true;
     // 📈 Optional workout enrichment metrics — same shapes as runApi.
     calories_kcal?: number;
     avg_hr_bpm?: number;
@@ -1097,6 +1105,7 @@ export const walkApi = {
     workout_events_json?: string;
   }): Promise<Walk> => {
     return apiFetch('/walks', {
+      healthImport: !!data.external_id,
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -1716,6 +1725,7 @@ export interface ImportedWorkoutIds {
    *  backend so callers can sanity-check the shape they got. */
   kind?: string;
   external_ids: string[];
+  agent_activities?: import('./healthTypes').AgentActivity[];
   count: number;
 }
 
@@ -1738,7 +1748,7 @@ export const healthImportApi = {
     kind: ImportedKind = 'workout',
   ): Promise<ImportedWorkoutIds> => {
     const qs = `source=${encodeURIComponent(source)}&kind=${encodeURIComponent(kind)}`;
-    return apiFetch(`/me/imported-workout-ids?${qs}`);
+    return apiFetch(`/me/imported-workout-ids?${qs}`, { healthImport: kind === 'workout' });
   },
 };
 

@@ -21,18 +21,22 @@ import { colors, radius, spacing, typography } from '../theme/colors';
 
 interface Props {
   source?: string | null;
+  agentName?: string | null;
   /** Optional override style — useful when sitting alongside other
    *  inline meta. */
   style?: any;
 }
 
-export function SourcePill({ source, style }: Props) {
-  if (!source || source === 'live') return null;
+export function SourcePill({ source, agentName, style }: Props) {
+  if (!agentName && (!source || source === 'live')) return null;
 
   let label = 'Imported';
   let icon: keyof typeof Ionicons.glyphMap = 'cloud-download-outline';
 
-  if (source === 'apple_health') {
+  if (agentName || source === 'agent') {
+    label = `Added via ${agentName || 'connected agent'}`;
+    icon = 'link-outline';
+  } else if (source === 'apple_health') {
     label = 'Apple Health';
     icon = 'heart';
   } else if (source === 'health_connect') {
@@ -65,6 +69,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   label: {
+    flexShrink: 1,
     fontSize: typography.sizes.xs,
     color: colors.textSecondary,
     fontWeight: typography.weights.medium,

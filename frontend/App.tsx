@@ -14,6 +14,7 @@ import { View, ActivityIndicator, StyleSheet, Alert } from 'react-native';
 
 import { navigationRef } from './navigationRef';
 import { DrawerProvider } from './contexts/DrawerContext';
+import { AgentsProvider } from './contexts/AgentsContext';
 import { JournalHealthProvider } from './contexts/JournalHealthContext';
 import { JOURNAL_V17 } from './constants/journal';
 
@@ -58,6 +59,8 @@ import { JourneyPreviewScreen } from './screens/JourneyPreviewScreen';
 import { JourneyRouteScreen } from './screens/JourneyRouteScreen';
 import { AppleHealthImportScreen } from './screens/AppleHealthImportScreen';
 import { HealthConnectionsScreen } from './screens/HealthConnectionsScreen';
+import { ConnectedAgentsScreen } from './screens/ConnectedAgentsScreen';
+import { AgentSetupScreen } from './screens/AgentSetupScreen';
 import { PastRecordsScreen } from './screens/PastRecordsScreen';
 import { GoButton } from './components/GoButton';
 
@@ -82,6 +85,8 @@ function HomeStack() {
       {JOURNAL_V17 ? (
         <>
           <Stack.Screen name="HealthConnections" component={HealthConnectionsScreen} options={{ title: 'Health connections' }} />
+          <Stack.Screen name="ConnectedAgents" component={ConnectedAgentsScreen} options={{ title: 'Connected agents' }} />
+          <Stack.Screen name="AgentSetup" component={AgentSetupScreen} options={{ title: 'Connect an agent' }} />
           {['PastRecords', 'GymTab', 'StepsTab', 'WeightTab', 'GymHistory', 'StepsHistory'].map(name => (
             <Stack.Screen key={name} name={name} component={PastRecordsScreen} options={{ title: 'Past records' }} />
           ))}
@@ -314,7 +319,9 @@ function AppNavigator() {
   return (
     <NavigationContainer ref={navigationRef}>
       {JOURNAL_V17 && user ? (
-        <JournalHealthProvider key={user.id} account={user.id}>{tabs}</JournalHealthProvider>
+        <JournalHealthProvider key={user.id} account={user.id}>
+          <AgentsProvider>{tabs}</AgentsProvider>
+        </JournalHealthProvider>
       ) : tabs}
     </NavigationContainer>
   );

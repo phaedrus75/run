@@ -16,6 +16,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 
 import { Journey, JourneyDayBrief, journeyApi } from '../services/api';
+import { activeJourneyDay, useActiveJourneyDay } from '../services/journeyDay';
 import { colors, radius, shadows, spacing, typography } from '../theme/colors';
 
 interface Props {
@@ -40,11 +41,13 @@ export function JourneyActiveCard({ onPress, refreshKey }: Props) {
   const [loading, setLoading] = useState(true);
   const [journey, setJourney] = useState<Journey | null>(null);
   const [mode, setMode] = useState<'active' | 'planned'>('active');
-  const [todayBrief, setTodayBrief] = useState<JourneyDayBrief | null>(null);
+  const [briefs, setBriefs] = useState<JourneyDayBrief[]>([]);
+  const day = useActiveJourneyDay(journey);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setBriefs([]);
     (async () => {
       try {
         // Active journey wins. If there's none, surface the nearest
@@ -55,20 +58,9 @@ export function JourneyActiveCard({ onPress, refreshKey }: Props) {
         if (active) {
           setJourney(active);
           setMode('active');
-          if ((active.max_days || 1) > 1) {
-            try {
-              const briefs = await journeyApi.listDayBriefs(active.id);
-              const day = active.days_active || 1;
-              const todays =
-                briefs.find((b) => b.day_index === day) ??
-                briefs[briefs.length - 1] ??
-                null;
-              if (!cancelled) setTodayBrief(todays);
-            } catch {
-              if (!cancelled) setTodayBrief(null);
-            }
-          } else if (!cancelled) {
-            setTodayBrief(null);
+          if (active.max_days > 1 && activeJourneyDay(active) != null) {
+            const data = await journeyApi.listDayBriefs(active.id).catch(() => []);
+            if (!cancelled) setBriefs(data);
           }
           return;
         }
@@ -89,12 +81,8 @@ export function JourneyActiveCard({ onPress, refreshKey }: Props) {
             });
           setJourney(upcoming[0] || null);
           setMode('planned');
-          setTodayBrief(null);
         } catch {
-          if (!cancelled) {
-            setJourney(null);
-            setTodayBrief(null);
-          }
+          if (!cancelled) setJourney(null);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -161,6 +149,7 @@ export function JourneyActiveCard({ onPress, refreshKey }: Props) {
   }
 
   const pct = Math.max(0, Math.min(100, journey.progress_percent || 0));
+  const todayBrief = day == null ? null : briefs.find((brief) => brief.day_index === day);
   return (
     <Pressable
       onPress={() => onPress(journey)}
@@ -185,11 +174,7 @@ export function JourneyActiveCard({ onPress, refreshKey }: Props) {
           {journey.accumulated_km.toFixed(1)} of {journey.target_distance_km.toFixed(0)} km
         </Text>
         <Text style={styles.metaTextSecondary}>
-          {journey.max_days <= 1
-            ? journey.is_expired
-              ? 'window closed'
-              : 'today is the day'
-            : `day ${Math.min(journey.days_active || 1, journey.max_days)} of ${journey.max_days}`}
+          {day == null ? 'window closed' : `day ${day} of ${journey.max_days}`}
         </Text>
       </View>
       {/* 🌅 Today's Guide brief, only on multi-day journeys, only when one

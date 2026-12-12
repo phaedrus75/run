@@ -17,11 +17,15 @@ Then visit: http://localhost:8000/docs
 You'll see interactive API documentation!
 """
 
+import asyncio
+from contextlib import asynccontextmanager, suppress
 import os
 import logging
 from datetime import datetime, timedelta
 from schemas import _utc_iso as _iso_utc  # tz-aware UTC ISO; see schemas.py
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import text, func
@@ -122,6 +126,10 @@ from schemas import (
 import crud
 import coach
 import llm
+import agent_api
+import agent_core
+import agent_management
+from agent_activity import matching_agent_activity
 
 limiter = Limiter(key_func=_get_real_client_ip)
 
@@ -137,7 +145,34 @@ def require_admin(user: User = Depends(require_auth)):
 
 _is_production = os.getenv("RAILWAY_ENVIRONMENT") == "production"
 
+
+def _prune_agents():
+    with Session(engine) as db:
+        agent_core.prune(db, datetime.utcnow())
+
+
+async def _retention_loop():
+    while True:
+        try:
+            await asyncio.to_thread(_prune_agents)
+        except Exception:
+            logger.warning("Agent retention cleanup failed")
+        await asyncio.sleep(3600)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    cleanup = asyncio.create_task(_retention_loop())
+    try:
+        yield
+    finally:
+        cleanup.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="🏃 ZenRun API",
     description="Track your runs, crush your goals!",
     version="1.0.0",
@@ -147,6 +182,16 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
+app.include_router(agent_api.router)
+app.include_router(agent_management.router)
+
+
+@app.exception_handler(agent_core.AgentError)
+async def agent_error_handler(request: Request, exc: agent_core.AgentError):
+    return JSONResponse(
+        status_code=exc.status_code, content={"code": exc.code, "detail": exc.detail},
+        headers={"Cache-Control": "no-store", **(exc.headers or {})},
+    )
 
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
@@ -155,15 +200,16 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
         content={"detail": "Too many requests. Please try again later."},
     )
 
-if _is_production:
-    from fastapi.exceptions import RequestValidationError
-
-    @app.exception_handler(RequestValidationError)
-    async def validation_error_handler(request: Request, exc: RequestValidationError):
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith(("/agent/v1/", "/me/agents")):
         return JSONResponse(
-            status_code=422,
-            content={"detail": "Invalid request data"},
+            status_code=422, headers={"Cache-Control": "no-store"},
+            content={"code": "invalid_fields", "detail": "Check the required fields and formats."},
         )
+    if _is_production:
+        return JSONResponse(status_code=422, content={"detail": "Invalid request data"})
+    return await request_validation_exception_handler(request, exc)
 
 ALLOWED_ORIGINS = os.getenv(
     "ALLOWED_ORIGINS",
@@ -174,8 +220,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "Cache-Control"],
 )
 
 import re
@@ -1162,12 +1208,16 @@ def delete_account(request: Request, current_user: User = Depends(require_auth),
     This action is irreversible.
     """
     from models import (
-        Circle, CircleMembership, CircleFeedReaction,
+        Circle, CircleMembership, CircleFeedReaction, UserAchievement,
     )
 
     user_id = current_user.id
 
     try:
+        agent_core.remove_owner(db, user_id)
+        db.query(WalkPhoto).filter_by(user_id=user_id).delete()
+        db.query(Walk).filter_by(user_id=user_id).delete()
+        db.query(UserAchievement).filter_by(user_id=user_id).delete()
         db.query(RunPhoto).filter(RunPhoto.user_id == user_id).delete()
         db.query(CircleFeedReaction).filter(CircleFeedReaction.user_id == user_id).delete()
         db.query(CircleCheckin).filter(CircleCheckin.user_id == user_id).delete()
@@ -1572,14 +1622,13 @@ def _existing_workout(db: Session, user_id: int, model, source: Optional[str], e
     The picker treats an upstream ID as one workout across runs and walks.
     Keep existing rows intact, even if a previous client imported duplicates.
     """
-    if not external_id or not source or source in ("manual", "live"):
+    if source == "agent":
+        raise HTTPException(status_code=422, detail="Approve this proposal in Connected agents.")
+    if not source or source in ("manual", "live"):
         return None
-    if db.get_bind().dialect.name == "sqlite":
-        connection = db.connection()
-        if not connection.connection.driver_connection.in_transaction:
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
-    else:
-        db.query(User.id).filter(User.id == user_id).with_for_update().one()
+    agent_core.lock_owner(db, user_id)
+    if not external_id:
+        return None
 
     key = dict(user_id=user_id, source=source, external_id=external_id)
     existing = db.query(model).filter_by(**key).order_by(model.id).first()
@@ -1588,6 +1637,16 @@ def _existing_workout(db: Session, user_id: int, model, source: Optional[str], e
         if db.query(other.id).filter_by(**key).first() is not None:
             raise HTTPException(status_code=409, detail="Workout already imported as another activity type")
     return existing
+
+
+def _check_agent_match(db, user_id, source, kind, start, distance, seconds, confirmed):
+    if not source or source in ("manual", "live"):
+        return
+    match = matching_agent_activity(db, user_id, kind, start, distance, seconds)
+    if match == "exact":
+        raise HTTPException(status_code=409, detail="This workout was already added via a connected agent.")
+    if match and confirmed is not True:
+        raise HTTPException(status_code=409, detail="Check the possible duplicate in the import picker.")
 
 
 @app.post("/runs", response_model=RunResponse)
@@ -1619,6 +1678,8 @@ def create_run(
     existing = _existing_workout(db, current_user.id, Run, run.source, run.external_id)
     if existing is not None:
         return format_run_response(existing, db=db)
+    _check_agent_match(db, current_user.id, run.source, "run", run.started_at,
+                       run.distance_km, run.duration_seconds, run.confirm_distinct)
 
     db_run = crud.create_run(db=db, run=run, user_id=current_user.id)
 
@@ -1666,7 +1727,9 @@ def get_runs(
         .group_by(RunPhoto.run_id)
         .all()
     )
-    return [format_run_response(run, photo_count_override=photo_counts.get(run.id, 0)) for run in runs]
+    names = agent_core.activity_names(db, runs)
+    return [format_run_response(run, photo_count_override=photo_counts.get(run.id, 0),
+                                agent_names=names) for run in runs]
 
 
 @app.get("/runs/{run_id}", response_model=RunResponse)
@@ -2413,6 +2476,7 @@ def format_run_response(
     db: Session = None,
     photo_count_override: int = None,
     milestone_unlocks: list = None,
+    agent_names: dict = None,
 ) -> dict:
     """
     Format a Run object for the API response.
@@ -2420,6 +2484,8 @@ def format_run_response(
     Adds calculated fields like pace and formatted duration.
     Pass photo_count_override to avoid an extra DB query when you already have the count.
     """
+    if agent_names is None:
+        agent_names = agent_core.activity_names(db, [run]) if db else {}
     if run.distance_km > 0:
         seconds_per_km = run.duration_seconds / run.distance_km
         pace_mins = int(seconds_per_km // 60)
@@ -2470,6 +2536,7 @@ def format_run_response(
         # pill on the detail screen when source == "apple_health".
         "source": getattr(run, "source", None) or "live",
         "external_id": getattr(run, "external_id", None),
+        "agent_name": agent_names.get(run.external_id) if run.source == "agent" else None,
         # 📈 Workout enrichment — see models.Run for shapes. Pass
         # through verbatim; the frontend hides each row when null.
         "calories_kcal": getattr(run, "calories_kcal", None),
@@ -2639,6 +2706,7 @@ def check_all_celebrations(db: Session, new_run: Run, current_user) -> list:
 # ==========================================
 
 from models import Circle, CircleMembership, CircleFeedReaction
+from social_visibility import circle_queries, circle_run_visible, private_zen_unlock, profile_queries
 import secrets
 
 @app.post("/circles")
@@ -2821,11 +2889,12 @@ def get_circle_details(
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     week_start, _ = crud.get_week_boundaries_for_date(now)
 
+    visible = circle_queries(db, current_user.id)
     members = []
     for m in memberships:
         user = db.query(User).filter(User.id == m.user_id).first()
         if user:
-            user_runs = db.query(Run).filter(
+            user_runs = visible.query(Run).filter(
                 Run.user_id == user.id,
                 Run.completed_at >= min_date
             ).all()
@@ -2874,8 +2943,7 @@ def get_circle_details(
     
     all_streaking = True
     for m in memberships:
-        _, streak_longest = crud.calculate_streaks(db, user_id=m.user_id)
-        current, _ = crud.calculate_streaks(db, user_id=m.user_id)
+        current, _ = crud.calculate_streaks(visible, user_id=m.user_id)
         if current < 1:
             all_streaking = False
             break
@@ -3203,21 +3271,27 @@ def _viewer_neighbourhood_ready(u: User) -> bool:
     )
 
 
-def _neighbourhood_run_visible(db: Session, run: Run, author: User, viewer: User) -> bool:
-    from services.overpass import haversine_km
-
+def _neighbourhood_author_visible(db: Session, author: User, viewer: User) -> bool:
     if not author or not author.handle:
         return False
     blocked = (
-        db.query(NeighbourhoodBlockedHandle)
+        db.query(NeighbourhoodBlockedHandle.id)
         .filter(
             NeighbourhoodBlockedHandle.user_id == viewer.id,
             NeighbourhoodBlockedHandle.blocked_handle == author.handle.lower(),
         )
         .first()
     )
-    if blocked:
-        return False
+    return blocked is None
+
+
+def _neighbourhood_run_visible(db: Session, run: Run, author: User, viewer: User) -> bool:
+    return _neighbourhood_author_visible(db, author, viewer) and _neighbourhood_location_matches(run, viewer)
+
+
+def _neighbourhood_location_matches(run: Run, viewer: User) -> bool:
+    from services.overpass import haversine_km
+
     home_city_l = (viewer.home_city or "").strip().lower()
     city_ok = (run.neighbourhood_city or "").strip().lower() == home_city_l
     widen_ok = False
@@ -3397,15 +3471,27 @@ def neighbourhood_saved_feed(
     if not _viewer_neighbourhood_ready(current_user):
         raise HTTPException(status_code=403, detail="Complete neighbourhood setup first.")
 
-    saves = (
+    candidates = (
         db.query(NeighbourhoodSave, Run, User)
         .join(Run, Run.id == NeighbourhoodSave.run_id)
         .join(User, User.id == Run.user_id)
         .filter(NeighbourhoodSave.user_id == current_user.id, Run.neighbourhood_visibility == "neighbourhood")
         .order_by(NeighbourhoodSave.created_at.desc())
-        .limit(limit)
-        .all()
+        .yield_per(limit)
     )
+    # A Circle bookmark alone grants no Neighbourhood access. Recheck
+    # location and reports for agent runs even after a viewer moves.
+    saves = []
+    allowed_authors = {}
+    for save, run, author in candidates:
+        if run.source == "agent":
+            if author.id not in allowed_authors:
+                allowed_authors[author.id] = _neighbourhood_author_visible(db, author, current_user)
+            if not allowed_authors[author.id] or not _neighbourhood_location_matches(run, current_user):
+                continue
+        saves.append((save, run, author))
+        if len(saves) == limit:
+            break
     run_ids = [r.id for _, r, _ in saves]
     thumbs = {}
     if run_ids:
@@ -3483,7 +3569,9 @@ def share_run_neighbourhood(
         raise HTTPException(status_code=404, detail="Run not found")
 
     cla, cln = _run_centroid_lat_lng(run)
-    if cla is None:
+    # Agent entries have no GPS. An explicit share uses the selected city
+    # only; leave the route and centroid empty.
+    if cla is None and run.source != "agent":
         raise HTTPException(status_code=400, detail="Run has no route or start location to share.")
 
     run.neighbourhood_visibility = "neighbourhood"
@@ -3524,9 +3612,7 @@ def share_run_circles(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_auth),
 ):
-    """Re-enable visibility of this run inside the user's circles. This is
-    the default state; the endpoint exists so users who previously opted
-    out can flip it back on. No payload — the run is set circles_share=True."""
+    """Share this run with the owner's circles, independently of Neighbourhood."""
     run = db.query(Run).filter(Run.id == run_id).first()
     if not run or run.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -3693,6 +3779,11 @@ def neighbourhood_report_run(
     author = db.query(User).filter(User.id == run.user_id).first()
     if not author or not author.handle:
         raise HTTPException(status_code=404, detail="Not found")
+    if run.source == "agent" and (
+        not _viewer_neighbourhood_ready(current_user)
+        or not _neighbourhood_run_visible(db, run, author, current_user)
+    ):
+        raise HTTPException(status_code=404, detail="Not found")
 
     reason = body.get("reason")
     if reason:
@@ -3763,23 +3854,38 @@ def _build_public_profile(handle: str, db: Session, current_user):
         if privacy == "private":
             raise HTTPException(status_code=404, detail="Runner not found")
 
-        if privacy == "circles":
-            if not current_user:
-                return {"privacy": "circles", "handle": handle, "visible": False, "is_own_profile": False}
-            viewer_circles = {m.circle_id for m in db.query(CircleMembership).filter(
+        shared_circle = False
+        neighbourhood_ids = []
+        if current_user:
+            viewer_circles = db.query(CircleMembership.circle_id).filter(
                 CircleMembership.user_id == current_user.id
-            ).all()}
-            profile_circles = {m.circle_id for m in db.query(CircleMembership).filter(
-                CircleMembership.user_id == profile_user.id
-            ).all()}
-            shared = viewer_circles & profile_circles
-            if not shared:
-                return {"privacy": "circles", "handle": handle, "visible": False, "is_own_profile": False}
+            )
+            shared_circle = db.query(CircleMembership.id).filter(
+                CircleMembership.user_id == profile_user.id,
+                CircleMembership.circle_id.in_(viewer_circles),
+            ).first() is not None
+        if privacy == "circles" and not shared_circle:
+            return {"privacy": "circles", "handle": handle, "visible": False, "is_own_profile": False}
+
+        # A public profile is not itself permission to see an agent entry.
+        if (current_user and _viewer_neighbourhood_ready(current_user)
+                and _neighbourhood_author_visible(db, profile_user, current_user)):
+            candidates = db.query(
+                Run.id, Run.neighbourhood_city, Run.neighbourhood_centroid_lat, Run.neighbourhood_centroid_lng
+            ).filter(
+                Run.user_id == profile_user.id,
+                Run.source == "agent",
+                Run.neighbourhood_visibility == "neighbourhood",
+            )
+            neighbourhood_ids = [r.id for r in candidates if _neighbourhood_location_matches(r, current_user)]
+        db = profile_queries(db, profile_user.id, shared_circle, neighbourhood_ids)
 
     stats = crud.get_stats_summary(db, user_id=profile_user.id)
-    streak = crud.get_weekly_streak_progress(db, user_id=profile_user.id)
 
     level = getattr(profile_user, 'runner_level', 'breath') or 'breath'
+    hide_zen = not is_own_profile and private_zen_unlock(db, profile_user, ZEN_THRESHOLD_KM)
+    if hide_zen and level == "zen":
+        level = "flow"
     from schemas import LEVEL_GOALS
     level_goals = LEVEL_GOALS.get(level, LEVEL_GOALS['breath'])
     achievements_data = get_achievements(
@@ -3787,6 +3893,7 @@ def _build_public_profile(handle: str, db: Session, current_user):
         yearly_goal=level_goals["yearly_km"],
         monthly_goal=level_goals["monthly_km"],
     )
+    unlocked = [a for a in achievements_data["unlocked"] if not (hide_zen and a["id"].startswith("zen_"))]
 
     total_seconds = stats.get("total_duration_seconds", 0)
     total_hours = round(total_seconds / 3600, 1) if total_seconds else 0
@@ -3862,8 +3969,8 @@ def _build_public_profile(handle: str, db: Session, current_user):
         "total_runs": stats.get("total_runs", 0),
         "total_km": round(stats.get("total_km", 0), 1),
         "total_hours": total_hours,
-        "current_streak": streak.get("current_streak", 0),
-        "longest_streak": streak.get("longest_streak", 0),
+        "current_streak": stats["current_streak"],
+        "longest_streak": stats["longest_streak"],
         "outdoor_runs": len(outdoor_runs),
         "outdoor_km": outdoor_km,
         "treadmill_runs": len(treadmill_runs),
@@ -3879,9 +3986,9 @@ def _build_public_profile(handle: str, db: Session, current_user):
         "scenic_gallery": scenic_gallery,
         "achievements": [
             {"emoji": a["emoji"], "name": a["name"], "category": a["category"]}
-            for a in achievements_data.get("unlocked", [])
+            for a in unlocked
         ],
-        "achievements_count": achievements_data.get("unlocked_count", 0),
+        "achievements_count": len(unlocked),
         "achievements_total": achievements_data.get("total", 0),
     }
 
@@ -4271,14 +4378,14 @@ def get_circle_feed(
 
     # Owners always see their own runs in the feed, even if they've opted
     # them out of circles. Other members only see runs where the owner
-    # left circles_share at the default-true (or hasn't opted out yet —
-    # legacy rows are treated as visible).
+    # opted in. Legacy NULL values remain visible for non-agent rows only.
     from sqlalchemy import or_
     runs = (
         db.query(Run)
         .filter(
             Run.user_id.in_(member_ids),
             Run.completed_at >= min_date,
+            circle_run_visible(current_user.id),
             or_(
                 Run.user_id == current_user.id,
                 Run.circles_share.is_(None),
@@ -4433,7 +4540,9 @@ def get_circle_photos(
         .join(User, User.id == RunPhoto.user_id)
         .filter(
             RunPhoto.user_id.in_(member_ids),
+            RunPhoto.user_id == Run.user_id,
             RunPhoto.created_at >= min_date,
+            circle_run_visible(current_user.id),
         )
         .order_by(RunPhoto.created_at.desc())
         .limit(limit)
@@ -4485,12 +4594,12 @@ def get_circle_photo_full(
     members of the circle can fetch, and the photo's owner must still be
     a member."""
     _verify_circle_membership(db, circle_id, current_user.id)
-    member_ids = {
-        m.user_id
-        for m in db.query(CircleMembership).filter(CircleMembership.circle_id == circle_id).all()
-    }
-    p = db.query(RunPhoto).filter(RunPhoto.id == photo_id).first()
-    if not p or p.user_id not in member_ids:
+    member_ids = db.query(CircleMembership.user_id).filter(CircleMembership.circle_id == circle_id)
+    p = db.query(RunPhoto).join(Run, Run.id == RunPhoto.run_id).filter(
+        RunPhoto.id == photo_id, RunPhoto.user_id == Run.user_id,
+        Run.user_id.in_(member_ids), circle_run_visible(current_user.id),
+    ).first()
+    if not p:
         raise HTTPException(status_code=404, detail="Photo not found")
     return {
         "id": p.id,
@@ -4500,6 +4609,14 @@ def get_circle_photo_full(
         "caption": p.caption,
         "created_at": p.created_at.isoformat() if p.created_at else None,
     }
+
+
+def _require_circle_run(db: Session, circle_id: int, run_id: int, viewer_id: int):
+    member_ids = db.query(CircleMembership.user_id).filter(CircleMembership.circle_id == circle_id)
+    if not db.query(Run.id).filter(
+        Run.id == run_id, Run.user_id.in_(member_ids), circle_run_visible(viewer_id)
+    ).first():
+        raise HTTPException(status_code=404, detail="Run not found")
 
 
 @app.post("/circles/{circle_id}/runs/{run_id}/save")
@@ -4512,14 +4629,7 @@ def circle_save_add(
     """Bookmark a run seen in the circle feed. Stored in the same table as
     Neighbourhood saves so a single 'saved runs' surface can list either."""
     _verify_circle_membership(db, circle_id, current_user.id)
-    # Only allow saving runs by circle members (anti-leak guard).
-    member_ids = {
-        m.user_id
-        for m in db.query(CircleMembership).filter(CircleMembership.circle_id == circle_id).all()
-    }
-    run = db.query(Run).filter(Run.id == run_id).first()
-    if not run or run.user_id not in member_ids:
-        raise HTTPException(status_code=404, detail="Run not found")
+    _require_circle_run(db, circle_id, run_id, current_user.id)
 
     existing = (
         db.query(NeighbourhoodSave)
@@ -4566,6 +4676,9 @@ def toggle_reaction(
     if emoji not in ALLOWED_REACTION_EMOJIS:
         raise HTTPException(status_code=400, detail=f"Emoji not allowed. Use one of: {ALLOWED_REACTION_EMOJIS}")
 
+    if item_type == "run":
+        _require_circle_run(db, circle_id, item_id, current_user.id)
+
     existing = db.query(CircleFeedReaction).filter(
         CircleFeedReaction.circle_id == circle_id,
         CircleFeedReaction.user_id == current_user.id,
@@ -4604,7 +4717,7 @@ def upload_run_photo(
 ):
     """Upload a photo tagged to a distance marker for a run."""
     run = db.query(Run).filter(Run.id == run_id).first()
-    if not run:
+    if not run or (run.source == "agent" and run.user_id != current_user.id):
         raise HTTPException(status_code=404, detail="Run not found")
     if run.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not your run")
@@ -5064,7 +5177,8 @@ def get_scenic_runs(
 # 🚶 WALK ENDPOINTS
 # ==========================================
 
-def _walk_to_dict(walk: Walk, photo_count: int = 0, milestone_unlocks: Optional[list] = None) -> dict:
+def _walk_to_dict(walk: Walk, photo_count: int = 0, milestone_unlocks: Optional[list] = None,
+                  agent_name: Optional[str] = None) -> dict:
     return {
         "id": walk.id,
         "user_id": walk.user_id,
@@ -5089,6 +5203,7 @@ def _walk_to_dict(walk: Walk, photo_count: int = 0, milestone_unlocks: Optional[
         # when source == "apple_health".
         "source": getattr(walk, "source", None) or "live",
         "external_id": getattr(walk, "external_id", None),
+        "agent_name": agent_name if walk.source == "agent" else None,
         # 📈 Workout enrichment metrics — same shapes as runs.
         "calories_kcal": getattr(walk, "calories_kcal", None),
         "avg_hr_bpm": getattr(walk, "avg_hr_bpm", None),
@@ -5148,6 +5263,8 @@ def create_walk_endpoint(
             ended_at_dt = _dt.fromisoformat(ended_at.replace("Z", "+00:00"))
         except Exception:
             ended_at_dt = None
+    _check_agent_match(db, current_user.id, source, "walk", started_at_dt,
+                       distance_km, duration_seconds, payload.get("confirm_distinct"))
 
     # 📈 Pull through optional enrichment metrics. Bounds-check the
     # numeric ones to keep garbage out of the DB; pass JSON blobs
@@ -5234,7 +5351,8 @@ def list_walks(
             .all()
         )
         photo_counts = {wid: count for wid, count in rows}
-    return [_walk_to_dict(w, photo_counts.get(w.id, 0)) for w in walks]
+    names = agent_core.activity_names(db, walks)
+    return [_walk_to_dict(w, photo_counts.get(w.id, 0), agent_name=names.get(w.external_id)) for w in walks]
 
 
 @app.get("/walks/stats")
@@ -5259,7 +5377,7 @@ def get_walk_endpoint(
         .filter(WalkPhoto.walk_id == walk_id)
         .scalar()
     ) or 0
-    return _walk_to_dict(walk, photo_count)
+    return _walk_to_dict(walk, photo_count, agent_name=agent_core.activity_names(db, [walk]).get(walk.external_id))
 
 
 @app.put("/walks/{walk_id}")
@@ -5282,7 +5400,7 @@ def update_walk_endpoint(
     )
     if not walk:
         raise HTTPException(status_code=404, detail="Walk not found")
-    return _walk_to_dict(walk)
+    return _walk_to_dict(walk, agent_name=agent_core.activity_names(db, [walk]).get(walk.external_id))
 
 
 @app.delete("/walks/{walk_id}")
@@ -7162,8 +7280,8 @@ def get_imported_workout_ids(
     """🍎 List external IDs of records already imported from a given source.
 
     The HealthKit auto-sync uses this to filter "Already in ZenRun"
-    rows out before posting them. Cheap, indexed-only query — returns
-    just the IDs, no payload.
+    rows out before posting them. For workouts the picker also checks recent
+    approved agent entries locally, before uploading any Health records.
 
     `kind` controls which tables we look in:
       - "workout" (default) — runs + walks (the original use case)
@@ -7227,7 +7345,17 @@ def get_imported_workout_ids(
     ids = sorted(
         {row[0] for row in run_ids if row[0]} | {row[0] for row in walk_ids if row[0]}
     )
-    return {"source": src, "kind": knd, "external_ids": ids, "count": len(ids)}
+    cutoff = datetime.utcnow() - timedelta(days=90, minutes=15)
+    activities = [
+        dict(kind=kind, started_at=_iso_utc(row.started_at), distance_km=row.distance_km,
+             duration_seconds=row.duration_seconds)
+        for kind, model in (("run", Run), ("walk", Walk))
+        for row in db.query(model.started_at, model.distance_km, model.duration_seconds).filter(
+            model.user_id == current_user.id, model.source == "agent", model.started_at >= cutoff,
+        )
+    ]
+    return {"source": src, "kind": knd, "external_ids": ids, "count": len(ids),
+            "agent_activities": activities}
 
 
 # ─────────────────────────────────────────────────────────────────────

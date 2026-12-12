@@ -505,7 +505,7 @@ export function WalkDetailScreen({ navigation, route }: Props) {
         </View>
 
         {/* 🍎 Where this walk came from. Hidden for live ZenRun walks. */}
-        <SourcePill source={walk.source} style={styles.sourcePill} />
+        <SourcePill source={walk.source} agentName={walk.agent_name} style={styles.sourcePill} />
 
         {/* 📈 Apple Health / native enrichment metrics. Self-hides when
             no metrics are present so live walks render unchanged. */}

@@ -37,7 +37,7 @@ def get_first_run_date(db: Session, user_id: int) -> Optional[datetime]:
 # 🏃 RUN OPERATIONS
 # ==========================================
 
-def create_run(db: Session, run: RunCreate, user_id: int = None) -> Run:
+def create_run(db: Session, run: RunCreate, user_id: int = None, *, commit: bool = True) -> Run:
     """
     ✨ Create a new run record
     
@@ -45,6 +45,7 @@ def create_run(db: Session, run: RunCreate, user_id: int = None) -> Run:
         db: Database session
         run: Run data from the API request
         user_id: ID of the user creating the run
+        commit: If false, leave the row staged for the caller to finish and flush.
     
     Returns:
         The created Run object with all fields filled in
@@ -95,8 +96,9 @@ def create_run(db: Session, run: RunCreate, user_id: int = None) -> Run:
     
     # Save to database
     db.add(db_run)
-    db.commit()
-    db.refresh(db_run)
+    if commit:
+        db.commit()
+        db.refresh(db_run)
     
     # Update user stats
     return db_run
@@ -1451,8 +1453,10 @@ def create_walk(
     hr_zones_json: Optional[str] = None,
     hr_recovery_bpm: Optional[int] = None,
     workout_events_json: Optional[str] = None,
+    *,
+    commit: bool = True,
 ) -> Walk:
-    """Create a new walk record from a completed walk session."""
+    """Create a walk. With commit=False the caller finishes and flushes the staged row."""
     avg_pace = None
     if distance_km and distance_km > 0:
         avg_pace = duration_seconds / distance_km
@@ -1488,8 +1492,9 @@ def create_walk(
         walk.started_at = started_at
 
     db.add(walk)
-    db.commit()
-    db.refresh(walk)
+    if commit:
+        db.commit()
+        db.refresh(walk)
     return walk
 
 

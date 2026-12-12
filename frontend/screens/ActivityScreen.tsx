@@ -13,6 +13,7 @@ import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { AppHeader } from '../components/AppHeader';
+import { useAgents } from '../contexts/AgentsContext';
 import { RunsTabScreen } from './RunsTabScreen';
 import { WalkScreen } from './WalkScreen';
 import { JourneysScreen } from './JourneysScreen';
@@ -24,6 +25,7 @@ type Segment = 'runs' | 'walks' | 'journeys';
 
 export function ActivityScreen({ navigation, route }: { navigation: any; route: any }) {
   const [segment, setSegment] = useState<Segment>('runs');
+  const { activityRevision } = useAgents();
 
   useFocusEffect(
     useCallback(() => {
@@ -61,6 +63,7 @@ export function ActivityScreen({ navigation, route }: { navigation: any; route: 
       {segment !== 'journeys' && (
         <View style={styles.journeyStripWrap}>
           <JourneyActiveCard
+            refreshKey={activityRevision}
             onPress={(j) => navigation.navigate('JourneyDetail', { journeyId: j.id })}
           />
         </View>

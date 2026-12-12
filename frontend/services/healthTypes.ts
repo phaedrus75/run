@@ -5,6 +5,17 @@
 
 export type HealthActivityType = number | string;
 
+export interface AgentActivity {
+  kind: 'run' | 'walk';
+  started_at: string;
+  distance_km: number;
+  duration_seconds: number;
+}
+
+type AgentMatch =
+  | { type: 'exact' }
+  | { type: 'possible'; activities: AgentActivity[]; confirmed?: true };
+
 /** What the import picker renders. */
 export interface ImportableWorkout {
   uuid: string;
@@ -17,6 +28,7 @@ export interface ImportableWorkout {
   distanceKm: number;
   hasRoute: boolean;
   sourceLabel: string;
+  agentMatch?: AgentMatch;
   /** Opaque platform handle for import — HK proxy or HC session record. */
   _internal?: unknown;
 }

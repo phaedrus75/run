@@ -25,6 +25,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Platform,
   Pressable,
@@ -118,9 +119,9 @@ export function AppleHealthImportScreen({ navigation }: Props) {
   }, [authOk, rowStates]);
 
   // ── Per-row import ─────────────────────────────────────────────────
-  const handleImportOne = useCallback(
+  const importOne = useCallback(
     async (w: ImportableWorkout) => {
-      if (rowStates[w.uuid] === 'importing') return;
+      if (importingAll || rowStates[w.uuid] === 'importing' || rowStates[w.uuid] === 'imported') return;
       setRowStates((s) => ({ ...s, [w.uuid]: 'importing' }));
       // Clear any previous failure reason while we retry.
       setRowReasons((r) => {
@@ -141,7 +142,6 @@ export function AppleHealthImportScreen({ navigation }: Props) {
       try {
         res = await importWorkout(w);
       } catch (err: any) {
-        console.warn('[AppleHealthImport] importWorkout threw', err);
         res = {
           ok: false,
           reason: err?.message || 'Unexpected error during import',
@@ -164,17 +164,7 @@ export function AppleHealthImportScreen({ navigation }: Props) {
           });
         }, 800);
       } else {
-        // Persist the actual reason so the row can show it inline,
-        // and log it so we can grab it from Mac Console.app if the
-        // user is debugging with a tethered device.
         const reason = res.reason || 'Failed to import';
-        console.warn('[AppleHealthImport] import failed', {
-          uuid: w.uuid,
-          kind: w.kind,
-          distanceKm: w.distanceKm,
-          hasRoute: w.hasRoute,
-          reason,
-        });
         setRowStates((s) => ({ ...s, [w.uuid]: 'error' }));
         setRowReasons((r) => ({ ...r, [w.uuid]: reason }));
         try {
@@ -182,16 +172,45 @@ export function AppleHealthImportScreen({ navigation }: Props) {
         } catch {}
       }
     },
-    [rowStates],
+    [importingAll, rowStates],
+  );
+
+  const handleImportOne = useCallback(
+    (w: ImportableWorkout) => {
+      const match = w.agentMatch;
+      if (match?.type === 'exact') return;
+      if (!match) return importOne(w);
+
+      const saved = match.activities.map(a =>
+        `${new Date(a.started_at).toLocaleString()} · ${formatDistanceKm(a.distance_km)} · ${formatDurationHms(a.duration_seconds)}`,
+      );
+      Alert.alert(
+        `Possible duplicate ${w.kind}`,
+        `Saved via an agent:\n${saved.join('\n')}\n\n${healthPlatformName()}:\n` +
+          `${w.startedAt.toLocaleString()} · ${formatDistanceKm(w.distanceKm)} · ${formatDurationHms(w.durationSeconds)}\n\n` +
+          'Only import if this was a different outing. Both will count toward your totals.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Import as separate',
+            // Consent applies only to this attempt, never to a retry or batch.
+            onPress: () => importOne({ ...w, agentMatch: { ...match, confirmed: true } }),
+          },
+        ],
+      );
+    },
+    [importOne],
   );
 
   // ── Bulk import ────────────────────────────────────────────────────
+  const eligible = useMemo(() => workouts.filter(w => !w.agentMatch), [workouts]);
+  const selectedWorkouts = useMemo(
+    () => eligible.filter(w => selected.has(w.uuid)),
+    [eligible, selected],
+  );
   const handleImportAll = useCallback(
     async (target: 'selected' | 'all') => {
-      const targets =
-        target === 'selected'
-          ? workouts.filter((w) => selected.has(w.uuid))
-          : workouts;
+      const targets = target === 'selected' ? selectedWorkouts : eligible;
       if (targets.length === 0) return;
       setImportingAll(true);
       setBulkResult(null);
@@ -199,11 +218,10 @@ export function AppleHealthImportScreen({ navigation }: Props) {
       for (const w of targets) initial[w.uuid] = 'importing';
       setRowStates(initial);
       const res = await importMany(targets);
-      // Mark each as imported optimistically (importMany doesn't return
-      // per-row results — failures stay visible because we re-fetch
-      // below and they'll come back in the list).
+      // A server-side conflict can arise after the picker loaded. Do not
+      // show a success tick on a rejected row while refreshing the list.
       const next: Record<string, RowState> = { ...initial };
-      for (const w of targets) next[w.uuid] = 'imported';
+      for (const w of targets) next[w.uuid] = res.imported === targets.length ? 'imported' : 'idle';
       setRowStates(next);
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -213,13 +231,14 @@ export function AppleHealthImportScreen({ navigation }: Props) {
       if (res.imported > 0)
         summaryParts.push(`${res.imported} imported`);
       if (res.failed > 0) summaryParts.push(`${res.failed} failed`);
+      if (res.skipped > 0) summaryParts.push(`${res.skipped} skipped`);
       setBulkResult(summaryParts.join(' · ') || 'Done');
 
       // Quietly re-fetch to drop the imported rows + pull in any new
       // workouts the watch synced while we were importing.
       setTimeout(() => onRefresh(), 1000);
     },
-    [workouts, selected, rowStates, onRefresh],
+    [eligible, selectedWorkouts, rowStates, onRefresh],
   );
 
   // ── Selection helpers ──────────────────────────────────────────────
@@ -232,15 +251,12 @@ export function AppleHealthImportScreen({ navigation }: Props) {
     });
   }, []);
 
-  const allSelected = useMemo(
-    () => workouts.length > 0 && selected.size === workouts.length,
-    [workouts, selected],
-  );
+  const allSelected = eligible.length > 0 && selectedWorkouts.length === eligible.length;
 
   const toggleSelectAll = useCallback(() => {
     if (allSelected) setSelected(new Set());
-    else setSelected(new Set(workouts.map((w) => w.uuid)));
-  }, [allSelected, workouts]);
+    else setSelected(new Set(eligible.map((w) => w.uuid)));
+  }, [allSelected, eligible]);
 
   // ── Render ─────────────────────────────────────────────────────────
   if (!isHealthPlatform()) {
@@ -345,11 +361,12 @@ export function AppleHealthImportScreen({ navigation }: Props) {
     <View style={styles.container}>
       <Header
         count={workouts.length}
+        eligibleCount={eligible.length}
         allSelected={allSelected}
         onSelectAll={toggleSelectAll}
         onImportSelected={() => handleImportAll('selected')}
         onImportAll={() => handleImportAll('all')}
-        selectedCount={selected.size}
+        selectedCount={selectedWorkouts.length}
         importing={importingAll}
       />
       {bulkResult && <Text style={styles.bulkResult}>{bulkResult}</Text>}
@@ -363,7 +380,7 @@ export function AppleHealthImportScreen({ navigation }: Props) {
         renderItem={({ item }) => (
           <WorkoutRow
             workout={item}
-            selected={selected.has(item.uuid)}
+            selected={!item.agentMatch && selected.has(item.uuid)}
             state={rowStates[item.uuid] ?? 'idle'}
             reason={rowReasons[item.uuid]}
             onToggleSelect={() => toggleSelect(item.uuid)}
@@ -381,6 +398,7 @@ export function AppleHealthImportScreen({ navigation }: Props) {
 
 interface HeaderProps {
   count: number;
+  eligibleCount?: number;
   allSelected: boolean;
   selectedCount: number;
   importing: boolean;
@@ -391,6 +409,7 @@ interface HeaderProps {
 
 function Header({
   count,
+  eligibleCount = count,
   allSelected,
   selectedCount,
   importing,
@@ -403,12 +422,14 @@ function Header({
       <View style={styles.headerTop}>
         <Text style={styles.title}>{healthPlatformName()}</Text>
         <Text style={styles.subtitle}>
-          {count > 0
+          {eligibleCount < count
+            ? `${count - eligibleCount} flagged · ${eligibleCount} available for bulk import`
+            : count > 0
             ? `${count} new ${count === 1 ? 'workout' : 'workouts'} to import`
             : 'No new workouts'}
         </Text>
       </View>
-      {count > 0 && (
+      {eligibleCount > 0 && (
         <View style={styles.headerActions}>
           <Pressable style={styles.linkBtn} onPress={onSelectAll}>
             <Ionicons
@@ -485,25 +506,29 @@ function WorkoutRow({
   const isImported = state === 'imported';
   const isImporting = state === 'importing';
   const isError = state === 'error';
+  const exact = workout.agentMatch?.type === 'exact';
+  const possible = workout.agentMatch?.type === 'possible';
 
   return (
     <Pressable
       style={[styles.row, selected && styles.rowSelected]}
-      onPress={onToggleSelect}
+      onPress={possible ? onImport : onToggleSelect}
       onLongPress={onImport}
-      disabled={isImported || isImporting}
+      disabled={exact || isImported || isImporting}
     >
-      <Pressable
-        hitSlop={12}
-        onPress={onToggleSelect}
-        style={styles.checkboxWrap}
-      >
-        <Ionicons
-          name={selected ? 'checkbox' : 'square-outline'}
-          size={22}
-          color={selected ? colors.primary : colors.textLight}
-        />
-      </Pressable>
+      {!workout.agentMatch && (
+        <Pressable
+          hitSlop={12}
+          onPress={onToggleSelect}
+          style={styles.checkboxWrap}
+        >
+          <Ionicons
+            name={selected ? 'checkbox' : 'square-outline'}
+            size={22}
+            color={selected ? colors.primary : colors.textLight}
+          />
+        </Pressable>
+      )}
 
       <View style={styles.rowIconWrap}>
         <Ionicons
@@ -522,7 +547,11 @@ function WorkoutRow({
           {formatDurationHms(workout.durationSeconds)}
           {!workout.hasRoute ? ' · indoor' : ''}
         </Text>
-        {isError && (
+        {exact && <Text style={styles.rowFlag}>Already saved via an agent</Text>}
+        {possible && !isImported && (
+          <Text style={styles.rowFlag}>Possible duplicate of a workout saved via an agent</Text>
+        )}
+        {isError && !exact && (
           <Text style={styles.rowError}>
             {reason ? `Couldn't import: ${reason}` : "Couldn't import — tap to retry"}
           </Text>
@@ -534,13 +563,14 @@ function WorkoutRow({
         {isImported && (
           <Ionicons name="checkmark-circle" size={22} color={colors.success} />
         )}
-        {!isImporting && !isImported && (
+        {exact && <Ionicons name="lock-closed-outline" size={22} color={colors.textSecondary} />}
+        {!exact && !isImporting && !isImported && (
           <Pressable
             hitSlop={12}
             onPress={onImport}
             style={styles.rowImportBtn}
           >
-            <Text style={styles.rowImportText}>Import</Text>
+            <Text style={styles.rowImportText}>{possible ? 'Review' : 'Import'}</Text>
           </Pressable>
         )}
       </View>
@@ -717,6 +747,12 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontSize: typography.sizes.xs,
     color: colors.textSecondary,
+  },
+  rowFlag: {
+    marginTop: 4,
+    fontSize: typography.sizes.xs,
+    fontWeight: typography.weights.semibold,
+    color: colors.text,
   },
   rowError: {
     marginTop: 4,

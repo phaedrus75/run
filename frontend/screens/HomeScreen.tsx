@@ -29,6 +29,7 @@ import ConfettiCannon from 'react-native-confetti-cannon';
 import { useRoute, useFocusEffect } from '@react-navigation/native';
 import { colors, shadows, radius, spacing, typography } from '../theme/colors';
 import { useAuth } from '../contexts/AuthContext';
+import { useAgents } from '../contexts/AgentsContext';
 import { JOURNAL_V17 } from '../constants/journal';
 import { useJournalSettings } from '../contexts/JournalHealthContext';
 import { journalWeekStart } from '../services/journalHealth';
@@ -74,6 +75,8 @@ interface HomeScreenProps {
 export function HomeScreen({ navigation }: HomeScreenProps) {
   // 🔐 Auth context
   const { user } = useAuth();
+  const { list, visible: agentsVisible, refresh: refreshAgents, activityRevision } = useAgents();
+  const pending = agentsVisible ? list?.pending_count ?? 0 : 0;
   
   const route = useRoute();
   const pendingCelebrationsAfterMilestones = useRef<Celebration[] | null>(null);
@@ -210,8 +213,9 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   // Refresh on initial focus, returning to Home and the local Monday rollover.
   useFocusEffect(
     useCallback(() => {
+      if (JOURNAL_V17) void refreshAgents();
       fetchData();
-    }, [fetchData])
+    }, [fetchData, refreshAgents])
   );
   
   // 🎊 Milestone badges from navigation (e.g. watch) then PR confetti
@@ -250,8 +254,9 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     setHealthRefresh(n => n + 1);
+    if (JOURNAL_V17) void refreshAgents();
     fetchData();
-  }, [fetchData]);
+  }, [fetchData, refreshAgents]);
   
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -286,6 +291,13 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
         <Text style={styles.greeting}>
           {getGreeting()}, {user?.name || 'Runner'}
         </Text>
+        {JOURNAL_V17 && pending > 0 && (
+          <Pressable accessibilityRole="button" onPress={() => navigation.navigate('ConnectedAgents')}
+            style={styles.agentLink}>
+            <Ionicons name="link-outline" color={colors.primaryDark} size={18} />
+            <Text style={styles.agentText}>Review {pending} pending {pending === 1 ? 'proposal' : 'proposals'}</Text>
+          </Pressable>
+        )}
         
         {/* Daily Wisdom */}
         {dailyWisdom && (
@@ -297,6 +309,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
 
         {/* 🌅 Active Journey — only renders when one is active */}
         <JourneyActiveCard
+          refreshKey={activityRevision}
           onPress={(j) => navigation.navigate('JourneyDetail', { journeyId: j.id })}
         />
 
@@ -628,6 +641,8 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: spacing.lg,
   },
+  agentLink: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  agentText: { flex: 1, fontSize: typography.sizes.sm, color: colors.text, fontWeight: '600' },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',

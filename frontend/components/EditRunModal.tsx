@@ -110,18 +110,34 @@ export function EditRunModal({ visible, run, onClose, onSave, onDelete }: EditRu
   const [nbShareBusy, setNbShareBusy] = useState(false);
   const [localNeighbourhoodShare, setLocalNeighbourhoodShare] = useState(false);
 
-  // Circles share is opt-OUT (default true). We mirror it locally so the
-  // toggle feels instant; the network call updates the row in the
-  // background.
+  const isAgentRun = run?.source === 'agent';
+  const [checkingAgentShares, setCheckingAgentShares] = useState(false);
   const [circlesShareBusy, setCirclesShareBusy] = useState(false);
-  const [localCirclesShare, setLocalCirclesShare] = useState(true);
+  const [localCirclesShare, setLocalCirclesShare] = useState(false);
 
   useEffect(() => {
     if (!visible || !run) return;
-    neighbourhoodApi.getMe().then(setNbMe).catch(() => setNbMe(null));
-    setLocalNeighbourhoodShare((run.neighbourhood_visibility || 'off') === 'neighbourhood');
-    setLocalCirclesShare(run.circles_share !== false);
-  }, [visible, run?.id, run?.neighbourhood_visibility, run?.circles_share]);
+    let current = true;
+    setNbMe(null);
+    neighbourhoodApi.getMe().then(me => {
+      if (current) setNbMe(me);
+    }).catch(() => {});
+    setLocalNeighbourhoodShare(run.neighbourhood_visibility === 'neighbourhood');
+    setLocalCirclesShare(isAgentRun ? run.circles_share === true : run.circles_share !== false);
+
+    // Sharing takes effect immediately, but closing without Save leaves the history row stale.
+    setCheckingAgentShares(isAgentRun);
+    if (isAgentRun) {
+      runApi.get(run.id).then(latest => {
+        if (!current) return;
+        setLocalCirclesShare(latest.circles_share === true);
+        setLocalNeighbourhoodShare(latest.neighbourhood_visibility === 'neighbourhood');
+      }).catch(() => {}).finally(() => {
+        if (current) setCheckingAgentShares(false);
+      });
+    }
+    return () => { current = false; };
+  }, [visible, run?.id, isAgentRun, run?.neighbourhood_visibility, run?.circles_share]);
 
   const routePoints = useMemo(
     () => (run?.route_polyline ? decodePolyline(run.route_polyline) : []),
@@ -449,9 +465,10 @@ export function EditRunModal({ visible, run, onClose, onSave, onDelete }: EditRu
   const hasRouteForRetro =
     !!run.started_at && !!run.completed_at && (run.distance_km ?? 0) > 0;
 
+  const hasRouteOrStart = !!run.route_polyline || (run.start_lat != null && run.start_lng != null);
+  const cityOnly = isAgentRun && !hasRouteOrStart && !(run.end_lat != null && run.end_lng != null);
   const canNeighbourhoodShare =
-    isOutdoor &&
-    (!!run.route_polyline || (run.start_lat != null && run.start_lng != null)) &&
+    ((isOutdoor && hasRouteOrStart) || (cityOnly && nbMe?.home_lat != null && nbMe?.home_lng != null)) &&
     !!nbMe?.opted_in &&
     !!(nbMe?.home_city || '').trim() &&
     !!nbMe?.handle;
@@ -499,7 +516,7 @@ export function EditRunModal({ visible, run, onClose, onSave, onDelete }: EditRu
           )}
 
           {/* 🍎 Where this run came from. Hidden for live ZenRun runs. */}
-          <SourcePill source={run.source} style={{ marginHorizontal: spacing.lg, marginTop: spacing.sm }} />
+          <SourcePill source={run.source} agentName={run.agent_name} style={{ marginHorizontal: spacing.lg, marginTop: spacing.sm }} />
 
           {/* 📈 Apple Health / native enrichment metrics. The card
               hides itself when none of the inputs are present, so
@@ -655,12 +672,14 @@ export function EditRunModal({ visible, run, onClose, onSave, onDelete }: EditRu
               <View style={{ flex: 1, marginRight: spacing.md }}>
                 <Text style={styles.label}>Share to neighbourhood</Text>
                 <Text style={styles.nbHint}>
-                  Visible in {nbMe?.home_city} under @{nbMe?.handle}. You can turn this off anytime.
+                  {cityOnly
+                    ? `Share in ${nbMe?.home_city} under @${nbMe?.handle}. Only your city is shown for location.`
+                    : `Visible in ${nbMe?.home_city} under @${nbMe?.handle}. You can turn this off anytime.`}
                 </Text>
               </View>
               <Switch
                 value={localNeighbourhoodShare}
-                disabled={nbShareBusy}
+                disabled={nbShareBusy || checkingAgentShares}
                 onValueChange={async (on) => {
                   if (!run) return;
                   setNbShareBusy(true);
@@ -678,19 +697,18 @@ export function EditRunModal({ visible, run, onClose, onSave, onDelete }: EditRu
             </View>
           )}
 
-          {/* Circles share is opt-OUT — runs are visible to circle members
-              by default. The toggle is always shown so the user can flip
-              an album private even if they're not in any circles yet. */}
           <View style={styles.nbRow}>
             <View style={{ flex: 1, marginRight: spacing.md }}>
               <Text style={styles.label}>Share with my circles</Text>
               <Text style={styles.nbHint}>
-                On by default. Turn off to hide this run from every circle you're a member of.
+                {isAgentRun
+                  ? 'Off by default. Turn on to share this run with all your circles.'
+                  : "On by default. Turn off to hide this run from every circle you're a member of."}
               </Text>
             </View>
             <Switch
               value={localCirclesShare}
-              disabled={circlesShareBusy}
+              disabled={circlesShareBusy || checkingAgentShares}
               onValueChange={async (on) => {
                 if (!run) return;
                 setLocalCirclesShare(on);

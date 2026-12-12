@@ -20,6 +20,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../contexts/AuthContext';
+import { useAgents } from '../contexts/AgentsContext';
 import { navigationRef } from '../navigationRef';
 import { colors, spacing, typography, radius, shadows } from '../theme/colors';
 import { isAdminUser } from '../constants/admin';
@@ -51,8 +52,13 @@ function discoverWalks() {
 
 export function AppDrawer({ visible, onClose }: Props) {
   const { user, logout, deleteAccount } = useAuth();
+  const { list, visible: agentsVisible, refresh } = useAgents();
   const slide = useRef(new Animated.Value(-DRAWER_W)).current;
   const [guideVisible, setGuideVisible] = useState(false);
+
+  useEffect(() => {
+    if (visible && JOURNAL_V17) void refresh();
+  }, [visible, refresh]);
 
   useEffect(() => {
     Animated.timing(slide, {
@@ -165,6 +171,8 @@ export function AppDrawer({ visible, onClose }: Props) {
             <Text style={styles.section}>Tools</Text>
             {JOURNAL_V17 ? (
               <>
+                {agentsVisible && row('link-outline', 'Connected agents', () => goHomeScreen('ConnectedAgents'),
+                  list?.pending_count ? `${list.pending_count} pending review` : 'Access and permissions')}
                 {row('heart-outline', 'Health connections', () => goHomeScreen('HealthConnections'), 'Apple Health and workout imports')}
                 {row('archive-outline', 'Past records', () => goHomeScreen('PastRecords'), 'Gym, steps and weight', colors.secondaryDark)}
               </>

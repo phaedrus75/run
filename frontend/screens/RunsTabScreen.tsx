@@ -4,6 +4,7 @@
 
 import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Alert,
   View,
   Text,
   StyleSheet,
@@ -76,17 +77,20 @@ export function RunsTabScreen({ navigation, route, embedded }: Props) {
     }, [fetchData]),
   );
 
-  React.useEffect(() => {
-    const id = route?.params?.focusRunId as number | undefined;
-    if (id == null || !allRuns.length) return;
-    const r = allRuns.find((x) => x.id === id);
-    if (r) {
-      setEditRun(r);
-      try {
-        navigation.setParams({ focusRunId: undefined });
-      } catch {}
-    }
-  }, [route?.params?.focusRunId, allRuns, navigation]);
+  // A backdated approval can fall outside the loaded history page.
+  const focusRunId = route?.params?.focusRunId as number | undefined;
+  useFocusEffect(useCallback(() => {
+    if (focusRunId == null) return;
+    let current = true;
+    runApi.get(focusRunId).then(run => {
+      if (current) setEditRun(run);
+    }).catch(() => {
+      if (current) Alert.alert('Could not open run', 'Refresh your activity history and try again.');
+    }).finally(() => {
+      if (current) navigation.setParams({ focusRunId: undefined });
+    });
+    return () => { current = false; };
+  }, [focusRunId, navigation]));
 
   const onRefresh = () => {
     setRefreshing(true);
