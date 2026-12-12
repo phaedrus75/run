@@ -44,12 +44,30 @@ export default function PrivacyPage() {
           </p>
           <p>
             <strong>Oura.</strong> If you connect your Oura account, ZenRun requests
-            permission to read daily summaries. This permission covers more data
-            than ZenRun uses. Your iPhone requests the date and your Readiness,
-            Sleep and Activity scores directly from Oura for today, the date you
-            review in Health Center or the date of a run or walk you open. ZenRun
-            keeps the scores in memory and does not send them to our servers,
-            the Guide, connected AI services or other runners.
+            permission to read daily summaries. Your iPhone requests Readiness,
+            Sleep and Activity scores directly from Oura for Home, Health Center
+            and the date of a run or walk you open. When you open Oura Center,
+            your iPhone also reads sleep periods and stages, overnight averages,
+            temperature deviations, activity, stress, resilience, rest mode
+            and ring information. Day details include overnight movement,
+            activity intensity and the effect of naps on scores.
+          </p>
+          <p>
+            In Oura Center you can separately authorize heart rate and overnight
+            samples, blood oxygen, cardiovascular health, workouts and their labels,
+            sessions including movement, and tags including times and custom names.
+            ZenRun does not request your Oura email, profile or tag comments.
+          </p>
+          <p>
+            Personal insights reads up to 210 days of Oura summaries to compare
+            recent readings with your previous 30, 90 or 180 days. If you choose
+            to compare runs and walks, your iPhone matches those readings with
+            your ZenRun journal, including run ratings and gym sessions. It also
+            uses strength training dates from Apple Health and Oura workouts
+            if you turned on those connections. Oura readings and the resulting
+            comparisons stay in memory on your phone. ZenRun does not send them
+            to our servers, the Guide, connected AI
+            services or other runners.
           </p>
           <p>
             You sign in with Oura. Our server exchanges the authorization code,
@@ -123,7 +141,7 @@ export default function PrivacyPage() {
           <ul className="list-disc pl-6 space-y-1">
             <li><strong>Railway</strong> — backend hosting and database</li>
             <li><strong>Expo / EAS</strong> — app building and distribution</li>
-            <li><strong>Oura</strong> — optional daily scores when you connect your account</li>
+            <li><strong>Oura</strong> — optional scores, health readings and activity history</li>
           </ul>
           <p>Each service has its own privacy policy governing their handling of data.</p>
         </section>

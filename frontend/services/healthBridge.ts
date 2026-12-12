@@ -8,10 +8,10 @@ import * as appleHealth from './appleHealth.ios';
 import { ANDROID_HEALTH_CONNECT_ENABLED } from '../constants/androidPhase1';
 import { JOURNAL_V17 } from '../constants/journal';
 import type { JournalReaders } from './journalHealth';
-import { ouraReader } from './oura';
+import { ouraReader, type OuraReader } from './oura';
 
 // Oura scores and HealthKit sleep duration are separate metrics.
-export function journalReaders(account: number): JournalReaders {
+export function journalReaders(account: number): JournalReaders & { ouraScores?: OuraReader } {
   return JOURNAL_V17 ? { ...appleHealth.appleJournalReaders, ouraScores: ouraReader(account) } : {};
 }
 

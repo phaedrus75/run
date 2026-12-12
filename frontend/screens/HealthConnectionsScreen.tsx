@@ -120,7 +120,8 @@ function OuraConnection() {
       <View style={styles.row}>
         <Text accessibilityRole="header" style={styles.importTitle}>Oura</Text>
         <Text style={styles.body}>Show daily Readiness, Sleep and Activity scores on Home, in Health Center and alongside runs and walks for that date. Sleep duration, steps and workout imports still come from Apple Health.</Text>
-        <Text style={styles.body}>ZenRun’s server handles sign-in and renewal. This iPhone reads scores directly from Oura. Disconnect here at any time or revoke access in Oura. Signing out of ZenRun removes the connection from this iPhone.</Text>
+        <Text style={styles.body}>Open Oura Center for detailed readings, personal baselines and optional permissions. Oura trends use only Oura. If you compare runs and walks, ZenRun also checks your journal and any connected Apple Health strength days on this iPhone.</Text>
+        <Text style={styles.body}>ZenRun’s server handles sign-in and renewal. This iPhone reads data directly from Oura. Disconnect here at any time or revoke access in Oura. Signing out of ZenRun removes the connection from this iPhone.</Text>
         <Text style={styles.source} accessibilityLiveRegion="polite">{status}</Text>
       </View>
       <View style={styles.actions}>
@@ -137,7 +138,7 @@ function OuraConnection() {
         )}
         {enabled && (
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => Alert.alert(
-            'Disconnect Oura?', 'Remove Oura scores from ZenRun and stop updates. Apple Health won’t change.',
+            'Disconnect Oura?', 'Remove Oura readings from ZenRun and stop updates. Apple Health won’t change.',
             [{ text: 'Cancel', style: 'cancel' },
              { text: 'Disconnect', style: 'destructive', onPress: () => void change(false) }],
           )}>

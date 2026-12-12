@@ -433,10 +433,11 @@ export const runApi = {
   /**
    * 📖 Get all runs
    */
-  getAll: (params?: { run_type?: string; limit?: number; category?: string }): Promise<Run[]> => {
+  getAll: (params?: { run_type?: string; limit?: number; skip?: number; category?: string }): Promise<Run[]> => {
     const queryParams = new URLSearchParams();
     if (params?.run_type) queryParams.set('run_type', params.run_type);
     if (params?.limit) queryParams.set('limit', params.limit.toString());
+    if (params?.skip) queryParams.set('skip', params.skip.toString());
     if (params?.category) queryParams.set('category', params.category);
     
     const query = queryParams.toString();

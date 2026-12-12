@@ -1,4 +1,4 @@
-"""Oura OAuth only. The phone reads scores directly; no journal data or grants are stored here."""
+"""Oura OAuth only. The phone reads Oura directly; no journal data or grants are stored here."""
 
 import os
 from http.client import HTTPException as TransportError, HTTPSConnection
@@ -15,6 +15,7 @@ from auth import require_auth
 CALLBACK = "/oura/callback"
 APP_RETURN = "com.phaedrus75.runzen://oura/callback"
 PRIVATE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+OURA_SCOPES = {"daily", "heartrate", "heart_health", "spo2", "workout", "session", "tag"}
 router = APIRouter(include_in_schema=False)
 
 
@@ -64,8 +65,13 @@ def callback(request: Request):
             or len(args.getlist("code")) > 1):
         raise failure(400, "Return to ZenRun and try connecting again.")
     result = {"state": state}
-    if code and len(code) <= 2048 and "error" not in args:
+    scopes = set(args["scope"].split()) if "scope" in args else None
+    if (code and len(code) <= 2048 and "error" not in args
+            and (scopes is None or ("daily" in scopes and scopes <= OURA_SCOPES))):
         result["code"] = code
+        # Oura can report a subset of the requested scopes only on the redirect.
+        if scopes:
+            result["scope"] = " ".join(sorted(scopes))
     else:
         result["error"] = "access_denied"
     return RedirectResponse(APP_RETURN + "?" + urlencode(result), status_code=302, headers=PRIVATE)
@@ -140,10 +146,16 @@ def token(body: Annotated[Exchange | Refresh, Body(discriminator="grant_type")],
         grant = Grant.model_validate_json(data)
     except ValidationError:
         raise failure(502, "Oura could not complete sign-in.") from None
-    if grant.token_type.lower() != "bearer" or (grant.scope is not None and grant.scope.split() != ["daily"]):
+    scopes = set(grant.scope.split()) if grant.scope is not None else None
+    if grant.token_type.lower() != "bearer" or (
+        scopes is not None and ("daily" not in scopes or not scopes <= OURA_SCOPES)
+    ):
         raise failure(403, "Allow daily summaries to connect Oura.")
-    return dict(access_token=grant.access_token.get_secret_value(),
-                refresh_token=grant.refresh_token.get_secret_value(), expires_in=grant.expires_in)
+    result = dict(access_token=grant.access_token.get_secret_value(),
+                  refresh_token=grant.refresh_token.get_secret_value(), expires_in=grant.expires_in)
+    if scopes is not None:
+        result["scopes"] = sorted(scopes)
+    return result
 
 
 @router.post("/me/oura/revoke", dependencies=[Depends(require_auth)])

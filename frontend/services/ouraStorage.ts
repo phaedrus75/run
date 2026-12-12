@@ -1,10 +1,12 @@
 import * as SecureStore from 'expo-secure-store';
+import type { OuraScope } from './ouraAnalysis';
 
 export type OuraGrant = {
   access: string;
   refresh: string;
   expires: number;
   clientId: string;
+  scopes?: OuraScope[]; // Older connections have only the daily scope.
 };
 
 const key = (account: number) => `zenrun.oura.v1.${account}`;

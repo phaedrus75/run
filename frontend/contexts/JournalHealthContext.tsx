@@ -6,12 +6,12 @@ import { journalReaders } from '../services/healthBridge';
 import { OuraError } from '../services/oura';
 import {
   journalPreferenceKey, journalWindow, selectedReader,
-  type JournalChoices, type JournalReaders, type Metric, type Reading,
+  type JournalChoices, type Metric, type Reading,
 } from '../services/journalHealth';
 
 type Settings = {
   account: number;
-  readers: JournalReaders;
+  readers: ReturnType<typeof journalReaders>;
   choices: JournalChoices;
   day: number;
   active: boolean;

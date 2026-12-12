@@ -68,7 +68,11 @@ class OuraTests(unittest.TestCase):
         location = urlsplit(response.headers["location"])
         self.assertEqual((location.scheme, location.netloc, location.path),
                          ("com.phaedrus75.runzen", "oura", "/callback"))
-        self.assertEqual(parse_qs(location.query), {"state": ["from-phone"], "code": ["code+&"]})
+        self.assertEqual(parse_qs(location.query), {"state": ["from-phone"], "code": ["code+&"], "scope": ["daily"]})
+        partial = request(state="from-phone", code="accepted", scope="spo2 daily")
+        self.assertEqual(parse_qs(urlsplit(partial.headers["location"]).query)["scope"], ["daily spo2"])
+        blocked = request(state="from-phone", code="unused", scope="daily email")
+        self.assertNotIn("unused", blocked.headers["location"])
         self.assertEqual(response.headers["referrer-policy"], "no-referrer")
         denied = request(state="from-phone", error="access_denied", code="unused")
         self.assertIn("error=access_denied", denied.headers["location"])
@@ -90,6 +94,17 @@ class OuraTests(unittest.TestCase):
             if "code" in body:
                 expected["redirect_uri"] = "https://test.invalid/oura/callback"
             self.assertEqual(form, expected)
+
+    def test_optional_oura_scopes_are_reported_without_initializing_new_data_access(self):
+        for scope in ("daily heartrate spo2 heart_health workout session tag", "daily workout"):
+            self.answer.read.return_value = json.dumps(dict(self.grant, token_type="bearer", scope=scope)).encode()
+            for body in (self.exchange, dict(grant_type="refresh_token", refresh_token="old-refresh")):
+                result = self.client.post("/me/oura/token", json=body, headers=self.login)
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json()["scopes"], sorted(scope.split()))
+        for scope in ("daily personal", "daily email", "heartrate", "daily unknown"):
+            self.answer.read.return_value = json.dumps(dict(self.grant, token_type="bearer", scope=scope)).encode()
+            self.assertEqual(self.client.post("/me/oura/token", json=self.exchange, headers=self.login).status_code, 403)
 
     def test_provider_and_validation_errors_do_not_echo_values(self):
         def rejected(body, status):

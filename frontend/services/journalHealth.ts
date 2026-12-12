@@ -15,6 +15,8 @@ export type Reading<K extends Metric> = {
   window: HealthWindow;
   source: string;
   sources?: string[];
+  // Local midnights only, for matching strength days to subsequent runs.
+  strengthDays?: number[];
   latest: Date;
   value: JournalValues[K] | null; // e.g. one weigh-in isn't a trend
 };
@@ -73,6 +75,13 @@ export function journalWindow(metric: Metric, anchor: Date): HealthWindow {
   return { startDate, endDate };
 }
 
+export function journalTimestamp(stamp: string | null | undefined): number | null {
+  if (!stamp || !/[T ]\d\d:\d\d/.test(stamp)) return null;
+  // Legacy API dates without a suffix are UTC.
+  const time = Date.parse(/Z$|[+-]\d\d:?\d\d$/i.test(stamp) ? stamp : `${stamp}Z`);
+  return Number.isFinite(time) ? time : null;
+}
+
 export function runStart(run: {
   started_at?: string | null;
   completed_at?: string | null;
@@ -80,11 +89,8 @@ export function runStart(run: {
   duration_seconds: number;
   source?: string | null;
 }): number | null {
-  const stamp = run.started_at || run.completed_at || run.ended_at;
-  if (!stamp || !/[T ]\d\d:\d\d/.test(stamp)) return null;
-  // Legacy API dates without a suffix are UTC.
-  const time = Date.parse(/Z$|[+-]\d\d:?\d\d$/i.test(stamp) ? stamp : `${stamp}Z`);
-  if (!Number.isFinite(time)) return null;
+  const time = journalTimestamp(run.started_at || run.completed_at || run.ended_at);
+  if (time == null) return null;
   if (run.started_at) return time;
   if (run.source === 'manual' || !(run.duration_seconds > 0)) return null;
   return time - run.duration_seconds * 1000;
@@ -148,13 +154,16 @@ export function stepSummary(window: HealthWindow, totals: (Sample & { steps: num
 }
 
 export function strengthSummary(window: HealthWindow, workouts: (Interval & { uuid: string })[]): Reading<'strength'> | null {
-  const sessions = new Map<string, Sample>();
+  const sessions = new Map<string, Interval>();
   for (const w of workouts) {
     if (w.uuid && w.date >= window.startDate && w.end > w.date && w.end <= window.endDate) {
       sessions.set(w.uuid, w);
     }
   }
-  return summarise<'strength'>(window, [...sessions.values()], sessions.size);
+  const rows = [...sessions.values()];
+  const result = summarise<'strength'>(window, rows, sessions.size);
+  if (result) result.strengthDays = [...new Set(rows.map(s => new Date(s.end).setHours(0, 0, 0, 0)))];
+  return result;
 }
 
 export function weightSummary(window: HealthWindow, weights: (Sample & { lbs: number })[]): Reading<'weight'> | null {

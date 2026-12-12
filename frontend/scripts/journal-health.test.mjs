@@ -226,6 +226,7 @@ test('strength counts completed sessions in this week, once per UUID', () => {
     { ...gym, uuid: 'd', end: date('12T11:00') },
   ]);
   assert.equal(result.value, 2);
+  assert.deepEqual(result.strengthDays, [+date('08T00:00')]);
 });
 
 test('weight trend requires two local dates, using the last sample on each day', () => {

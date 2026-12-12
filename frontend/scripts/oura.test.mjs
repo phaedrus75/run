@@ -3,7 +3,8 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { compileFunction } from 'node:vm';
 import ts from 'typescript';
-import { journalWindow, selectedReader } from '../services/journalHealth.ts';
+import { journalTimestamp, journalWindow, selectedReader, runStart } from '../services/journalHealth.ts';
+import * as analysis from '../services/ouraAnalysis.ts';
 
 process.env.TZ = 'America/Los_Angeles';
 const window = journalWindow('ouraScores', new Date('2026-03-09T05:00:00Z'));
@@ -29,6 +30,10 @@ function compile(name) {
 const loadStorage = compile('ouraStorage');
 const loadReader = compile('oura');
 const loadAuth = compile('auth');
+const loadInsights = compile('ouraInsights');
+const insights = (api = {}) => loadInsights({
+  './api': api, './journalHealth': { journalTimestamp, runStart }, './ouraAnalysis': analysis,
+});
 
 function fixture(overrides = {}) {
   const entries = new Map();
@@ -71,9 +76,11 @@ function fixture(overrides = {}) {
       if (path === '/me/oura/revoke') return new Response(null, { status: overrides.revoke ?? 204 });
       assert.equal(path, '/me/oura/token');
       if (body.grant_type === 'refresh_token' && overrides.renew) return overrides.renew();
-      return Response.json({ access_token: 'ring-access', refresh_token: 'ring-refresh', expires_in: 3600 });
+      return Response.json({ access_token: 'ring-access', refresh_token: 'ring-refresh', expires_in: 3600,
+        scopes: overrides.granted });
     }
     assert.equal(parsed.origin, 'https://api.ouraring.com');
+    if (overrides.collection) return overrides.collection(path.split('/').at(-1), parsed.searchParams, authorization);
     assert.match(path, /^\/v2\/usercollection\/daily_(sleep|activity|readiness)$/);
     assert.equal(options.headers['User-Agent'], 'ZenRun/1.7');
     assert.equal(parsed.searchParams.get('start_date'), overrides.day ?? '2026-03-08');
@@ -87,11 +94,12 @@ function fixture(overrides = {}) {
     ] });
   };
   const { ouraReader } = loadReader({
+    './ouraAnalysis': analysis,
     './config': { API_BASE_URL: origin }, './auth': auth, './ouraStorage': storage,
     'expo-crypto': { randomUUID: () => 'phone-state' },
     'expo-auth-session': { AuthRequest: class {
       constructor(options) {
-        assert.deepEqual(options, { state: 'phone-state', usePKCE: true, scopes: ['daily'],
+        assert.deepEqual(options, { state: 'phone-state', usePKCE: true, scopes: overrides.requested ?? ['daily'],
           clientId: 'public-id', redirectUri: origin + '/oura/callback' });
       }
       async makeAuthUrlAsync({ authorizationEndpoint }) {
@@ -111,6 +119,302 @@ function fixture(overrides = {}) {
   }, fetch);
   return { auth, entries, prefs, storage, requests, reader: ouraReader(4), other: ouraReader(5) };
 }
+
+test('Oura Center follows pagination, drops repeated IDs and keeps inaccessible collections separate', async () => {
+  const seen = [];
+  const { reader, requests, entries, prefs } = fixture({
+    collection(name, params) {
+      seen.push(name);
+      if (name === 'ring_configuration') {
+        assert.equal(params.has('start_date'), false);
+        return Response.json({ data: [] });
+      }
+      assert.equal(params.get('start_date'), '2026-02-23');
+      assert.equal(params.get('end_date'), '2026-03-09');
+      if (name === 'daily_stress') return new Response(null, { status: 403 });
+      if (name !== 'daily_readiness') return Response.json({ data: [] });
+      const row = { id: 'private-id', day: '2026-03-08', score: 85 };
+      if (!params.has('next_token')) return Response.json({ data: [row], next_token: 'a+b==' });
+      assert.equal(params.get('next_token'), 'a+b==');
+      return Response.json({ data: [row, { day: '2026-03-09', score: 99 }, { day: '2026-03-07', score: 77 }] });
+    },
+  });
+  await reader.requestAccess();
+  const report = await reader.report('2026-03-08', 7, new AbortController().signal);
+  assert.deepEqual(report.issues, { daily_stress: 'permission' });
+  assert.deepEqual(report.rows.daily_readiness.map(r => r.score), [85, 77]);
+  assert.equal(seen.filter(k => k === 'daily_readiness').length, 2);
+  assert.ok(seen.every(key => analysis.collections[key][0] === 'daily'));
+  assert.ok(!seen.includes('ring_battery_level'));
+  assert.doesNotMatch(JSON.stringify([...entries, ...prefs]), /private-id|2026-03-08/);
+  assert.doesNotMatch(JSON.stringify(requests.filter(r => r.url.startsWith(origin))), /private-id|2026-03-08/);
+});
+
+test('Oura-only analysis respects partial authorization, selected scopes and clock changes', async () => {
+  const names = [];
+  const { reader } = fixture({
+    requested: ['daily', 'heartrate', 'spo2', 'workout', 'tag'],
+    result: { type: 'success', url: `${callback}?state=phone-state&code=approved&scope=daily+heartrate+spo2+tag` },
+    granted: ['daily', 'heartrate', 'spo2', 'workout', 'session'],
+    collection(name, params) {
+      names.push(name);
+      if (name === 'heartrate') {
+        assert.equal(params.get('start_datetime'), '2026-03-08T08:00:00.000Z');
+        assert.equal(params.get('end_datetime'), '2026-03-09T07:00:00.000Z');
+        return Response.json({ data: [
+          { timestamp: '2026-03-09T06:30:00Z', bpm: 60 }, { timestamp: '2026-03-09T07:00:00Z', bpm: 72 },
+        ] });
+      }
+      return Response.json({ data: [] });
+    },
+  });
+  await reader.authorize(['workout', 'tag', 'heartrate', 'spo2', 'personal']);
+  const signal = new AbortController().signal;
+  const report = await reader.report('2026-03-08', 30, signal);
+  assert.deepEqual(report.scopes, ['daily', 'heartrate', 'spo2']);
+  assert.ok(names.includes('daily_spo2'));
+  assert.ok(!names.some(n => ['heartrate', 'workout', 'session', 'tag', 'enhanced_tag', 'personal_info'].includes(n)));
+  const hourly = await reader.report('2026-03-08', 'samples', signal);
+  assert.deepEqual(hourly.rows.heartrate.map(r => r.bpm), [60]);
+  assert.deepEqual(hourly.issues, {});
+  assert.deepEqual(names.slice(-4).sort(), ['daily_activity', 'heartrate', 'ring_battery_level', 'sleep']);
+});
+
+test('dense activity, sleep and meditation stay on demand; tag times and nap changes are part of trends', async () => {
+  const queries = new Map();
+  const { reader } = fixture({
+    requested: ['daily', 'heartrate', 'session', 'tag'],
+    collection(name, params) {
+      queries.set(name, params);
+      return Response.json({ data: [] });
+    },
+  });
+  const day = '2026-10-10';
+  const signal = new AbortController().signal;
+  await reader.authorize(['session', 'tag', 'heartrate']);
+  await reader.report(day, 90, signal);
+  const fields = name => queries.get(name).get('fields');
+  assert.match(fields('sleep'), /sleep_score_delta,readiness_score_delta/);
+  assert.doesNotMatch(fields('sleep'), /30_sec/);
+  assert.match(fields('enhanced_tag'), /start_time,end_time/);
+  assert.match(fields('tag'), /timestamp/);
+  assert.doesNotMatch(fields('enhanced_tag'), /comment/);
+  assert.match(fields('rest_mode_period'), /episodes/);
+  assert.doesNotMatch(fields('session'), /motion_count/);
+  queries.clear();
+  await reader.report(day, 'samples', signal);
+  assert.equal(queries.get('daily_activity').get('start_date'), day);
+  assert.match(fields('daily_activity'), /class_5_min,met/);
+  assert.match(fields('session'), /motion_count,heart_rate,heart_rate_variability/);
+  assert.match(fields('sleep'), /movement_30_sec,sleep_phase_30_sec,heart_rate,hrv/);
+  queries.clear();
+  await reader.report(day, 'history', signal);
+  assert.deepEqual([...queries.keys()].sort(), ['daily_activity', 'daily_readiness', 'daily_stress', 'sleep']);
+  assert.equal(queries.get('sleep').get('start_date'), analysis.shiftDay(day, -209));
+  assert.doesNotMatch(fields('sleep'), /30_sec|sleep_phase|,hrv/);
+});
+
+test('session access alone does not opt into heart rate samples or tags', async () => {
+  const queries = {};
+  const { reader } = fixture({
+    requested: ['daily', 'session'],
+    collection(name, params) {
+      queries[name] = params.get('fields');
+      return Response.json({ data: [] });
+    },
+  });
+  await reader.authorize(['session']);
+  await reader.report('2026-03-08', 'samples', new AbortController().signal);
+  assert.match(queries.session, /motion_count/);
+  assert.doesNotMatch(queries.session + queries.sleep, /heart_rate|hrv/);
+  assert.equal(queries.heartrate, undefined);
+  assert.equal(queries.tag, undefined);
+});
+
+test('personal baselines exclude the recent window and use adjacent local bedtimes across midnight', () => {
+  const end = '2026-04-05';
+  const { baselines } = insights();
+  const sleep = Array.from({ length: 210 }, (_, i) => ({
+    day: analysis.shiftDay(end, -i), type: 'long_sleep', average_hrv: i < 7 ? 65 : 50,
+    bedtime_start: i % 2 ? '2026-03-01T23:55:00-08:00' : '2026-03-02T00:05:00-07:00',
+  }));
+  const vO2_max = [1, 28, 31, 59].map(i => ({ day: sleep[i].day, vo2_max: i < 30 ? 44 : 42 }));
+  const report = { rows: { sleep, vO2_max } };
+  for (const horizon of [30, 90, 180]) {
+    const rows = baselines(report, end, horizon);
+    const hrv = rows.find(r => r.key === 'hrv');
+    assert.equal(hrv.recent.count, 7);
+    assert.equal(hrv.usual.count, horizon);
+    assert.equal(hrv.change, 15);
+    assert.equal(rows.find(r => r.key === 'bedtime').recent.mean, 10);
+    assert.equal(rows.find(r => r.key === 'vo2').change, 2);
+    assert.equal(rows.find(r => r.key === 'stress').change, null);
+  }
+  sleep.splice(2, 1);
+  vO2_max.pop();
+  const sparse = baselines(report, end, 30);
+  assert.equal(sparse.find(r => r.key === 'bedtime').recent.count, 5);
+  assert.equal(sparse.find(r => r.key === 'vo2').change, null);
+});
+
+test('matches all five observations to the correct night, distance, mood and previous strength day', () => {
+  const { activityPatterns } = insights();
+  const end = '2026-03-16';
+  const sleep = [], workout = [], runs = [], walks = [], strength = [];
+  const at = (day, clock) => +new Date(`${day}T${clock}:00`);
+  for (let i = 0; i < 45; i++) {
+    const day = analysis.shiftDay(end, -i);
+    const prior = analysis.shiftDay(day, -1);
+    const fast = i < 5;
+    sleep.push({
+      day, type: 'long_sleep', bedtime_start: `${prior}T23:00:00`, bedtime_end: `${day}T08:00:00`,
+      lowest_heart_rate: fast ? 45 : i < 10 ? 65 : 50, average_hrv: fast ? 65 : 45,
+      total_sleep_duration: fast ? 28800 : 25200,
+    });
+    if (i >= 15) continue;
+    const start = at(day, i > 0 && i <= 5 ? '18:00' : '10:00');
+    const seconds = fast ? 1500 : 1800;
+    runs.push({ start, end: start + seconds * 1000, seconds, km: 5, mood: !fast && i < 10 ? 'tough' : 'easy' });
+    if (fast) {
+      walks.push({ start: at(prior, '13:00'), end: at(prior, '14:00'), seconds: 3600 });
+      strength.push(prior);
+      workout.push({ activity: 'strength_training', start_datetime: `${prior}T15:00:00`, end_datetime: `${prior}T16:00:00` });
+    }
+  }
+  const journal = { runs, walks, strength: strength.slice(1), apple: strength.slice(1) };
+  const report = { rows: { sleep, workout }, issues: {} };
+  const patterns = () => activityPatterns(report, journal, end, 30);
+  let r = patterns();
+  assert.deepEqual(r.evening.group, { count: 5, mean: 28800 });
+  assert.equal(r.evening.difference, 3600);
+  assert.equal(r.longWalk.difference, 20);
+  assert.equal(r.nextPace.group.count, 5);
+  assert.equal(r.nextPace.difference, -60);
+  assert.equal(r.tough.difference, 100);
+  assert.equal(r.km, 5);
+  assert.deepEqual(r.recovery.map(p => p.difference), [20, 3600, -12.5]);
+  // Sleep still in progress at run start must never describe pre-run recovery.
+  sleep[5].bedtime_end = `${sleep[5].day}T19:00:00`;
+  runs[1].end = at(sleep[1].day, '23:30');
+  walks.pop();
+  runs[0].km = 10;
+  r = patterns();
+  assert.equal(r.tough.difference, null);
+  assert.equal(r.evening.difference, null);
+  assert.equal(r.longWalk.difference, null);
+  assert.equal(r.recovery[0].group.count + r.recovery[0].other.count, 13);
+  journal.strength = null;
+  assert.equal(patterns().nextPace, null);
+});
+
+test('journal reads paginate, deduplicate and isolate failures without posting any readings', async () => {
+  const skips = [];
+  const { journalHistory } = insights({
+    runApi: { getAll: async ({ skip }) => {
+      skips.push(skip);
+      return Array.from({ length: skip ? 2 : 100 }, (_, i) => ({
+        id: skip ? 99 + i : i, completed_at: '2026-03-05T11:00:00Z', duration_seconds: 1800, distance_km: 5,
+      }));
+    } },
+    walkApi: { list: async () => { throw Error('network'); } },
+    gymApi: { getAll: async () => [
+      { id: 1, completed_at: '2026-03-05T01:00:00' },
+      { id: 2, completed_at: '2026-03-10T01:00:00Z' },
+    ] },
+  });
+  const rows = await journalHistory('2026-03-08', undefined, new AbortController().signal);
+  assert.deepEqual(skips, [0, 100]);
+  assert.equal(rows.runs.length, 101);
+  assert.equal(rows.walks, null);
+  assert.deepEqual(rows.strength, ['2026-03-04']);
+  assert.deepEqual(rows.apple, []);
+});
+
+test('night comparisons pair only matched Oura days with the previous day’s steps', () => {
+  const end = '2026-12-01';
+  const sleep = [], daily_activity = [];
+  for (let i = 0; i < 10; i++) {
+    const day = analysis.shiftDay(end, -i);
+    sleep.push({ day, type: 'long_sleep', average_hrv: i % 2 ? 50 : 30 });
+    daily_activity.unshift({ day: analysis.shiftDay(day, -1), steps: i % 2 ? 12000 : 4000 });
+  }
+  const report = { rows: { sleep, daily_activity } };
+  assert.deepEqual(analysis.nightlyComparison(report, end, 30, 'steps', 'hrv'), {
+    median: 8000, above: { mean: 50, count: 5 }, below: { mean: 30, count: 5 },
+  });
+  sleep.pop();
+  assert.equal(analysis.nightlyComparison(report, end, 30, 'steps', 'hrv'), null);
+});
+
+test('all supported data types require explicit choices, and renewal can narrow them', async () => {
+  const requested = ['daily', ...analysis.extraScopes.map(([s]) => s)];
+  const { reader, storage } = fixture({
+    requested,
+    collection: () => Response.json({ data: [] }),
+    renew: () => Response.json({ access_token: 'new', refresh_token: 'rotated', expires_in: 3600, scopes: ['daily'] }),
+  });
+  await reader.authorize(requested);
+  const signal = new AbortController().signal;
+  const data = await reader.report('2026-03-08', 90, signal);
+  const samples = await reader.report('2026-03-08', 'samples', signal);
+  assert.deepEqual(Object.keys({ ...data.rows, ...samples.rows }).sort(), [...analysis.collectionKeys].sort());
+  const saved = await storage.loadGrant(4);
+  await storage.saveGrant(4, storage.revision(4), { ...saved, expires: 1 });
+  const refreshed = await reader.report('2026-03-08', 90, signal);
+  assert.deepEqual(refreshed.scopes, ['daily']);
+  assert.equal(refreshed.rows.workout, undefined);
+});
+
+test('reports discard late data, stop on rate limits and handle invalid cursors', async () => {
+  const controller = new AbortController();
+  let mode = 'abort';
+  const { reader } = fixture({ collection() {
+    if (mode === 'abort') controller.abort();
+    if (mode === 'limit') return new Response(null, { status: 429 });
+    return Response.json({ data: [], next_token: 'repeated' });
+  } });
+  await reader.requestAccess();
+  assert.equal(await reader.report('2026-03-08', 7, controller.signal), null);
+  mode = 'limit';
+  const limited = await reader.report('2026-03-08', 7, new AbortController().signal);
+  assert.equal(limited.issues.ring_configuration, 'limited');
+  mode = 'cursor';
+  const invalid = await reader.report('2026-03-08', 7, new AbortController().signal);
+  assert.equal(invalid.issues.sleep, 'failed');
+});
+
+test('daily trends skip gaps and only compare periods with enough coverage', () => {
+  const end = '2026-03-08';
+  const rows = Array.from({ length: 14 }, (_, i) => ({
+    day: analysis.shiftDay(end, i - 13), steps: i < 7 ? 1000 : 2000,
+  }));
+  rows[13].steps = 0;
+  const report = { rows: { daily_activity: rows } };
+  const result = analysis.trend(report, 'steps', end, 7);
+  assert.equal(result.series[6].value, 0);
+  assert.equal(result.previous.mean, 1000);
+  assert.equal(result.change, 12000 / 7 - 1000);
+  rows.splice(0, 4);
+  assert.equal(analysis.trend(report, 'steps', end, 7).change, null);
+  assert.equal(analysis.dayValue(report, 'activity', end), null);
+  assert.equal(analysis.trend(report, 'sleep', end, 90).series.length, 90);
+});
+
+test('main sleep excludes naps, oxygen uses the nested average and unknowns do not become zeros', () => {
+  const day = '2026-03-08';
+  const report = { rows: {
+    sleep: [{ day, type: 'late_nap', total_sleep_duration: 3800 }, { day, type: 'long_sleep', total_sleep_duration: 27000 }],
+    daily_spo2: [{ day, spo2_percentage: { average: 98.2 } }],
+    daily_readiness: [{ day, temperature_deviation: -0.35, score: 101 }],
+    rest_mode_period: [{ start_day: '2026-03-06', end_day: null }],
+  } };
+  assert.equal(analysis.displayMetric('duration', analysis.dayValue(report, 'duration', day)), '7 h 30 min');
+  assert.equal(analysis.dayValue(report, 'oxygen', day), 98.2);
+  assert.equal(analysis.dayValue(report, 'readiness', day), null);
+  assert.equal(analysis.dayValue(report, 'temp', day), -0.35);
+  assert.equal(analysis.rowsOn(report, 'rest_mode_period', day).length, 1);
+  assert.equal(analysis.dayValue(report, 'hrv', day), null);
+});
 
 test('only consented local-day scores reach Home, even at a DST boundary', async () => {
   const { reader, entries, requests, prefs } = fixture();

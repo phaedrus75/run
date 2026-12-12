@@ -10,7 +10,10 @@ import { getWatchDiagnostics } from '../services/watchBridge';
 import { colors, radius, spacing, typography } from '../theme/colors';
 
 type Icon = keyof typeof Ionicons.glyphMap;
-type Navigation = { navigate: (name: 'HealthConnections' | 'AppleHealthImport') => void };
+type Navigation = {
+  navigate(name: 'HealthConnections' | 'AppleHealthImport'): void;
+  navigate(name: 'OuraCenter', params: { day: number }): void;
+};
 
 function Link({ icon, title, onPress }: { icon: Icon; title: string; onPress: () => void }) {
   return (
@@ -156,6 +159,9 @@ export function HealthCenterScreen({ navigation }: { navigation: Navigation }) {
             <Text accessibilityRole="header" style={styles.title}>Oura</Text>
             <Text style={styles.note}>{ouraStatus}</Text>
             {scores && <OuraScores scores={scores} />}
+            <Link icon="stats-chart-outline" title="Oura Center"
+              onPress={() => navigation.navigate('OuraCenter', { day })} />
+            <Text style={styles.note}>Explore sleep and activity in Oura trends. Open Personal insights to compare recovery with your runs and walks.</Text>
             {(!connected || oura.failed) && <Link icon="link-outline"
               title={connected ? 'Manage Oura' : 'Set up Oura'} onPress={manage} />}
           </View>
