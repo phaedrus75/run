@@ -451,7 +451,7 @@ export function WalkDetailScreen({ navigation, route }: Props) {
         <Modal visible={mapFullscreen} animationType="slide" onRequestClose={() => setMapFullscreen(false)}>
           <View style={styles.mapFullContainer}>
             <WalkMap
-              style={StyleSheet.absoluteFill}
+              style={StyleSheet.absoluteFillObject}
               route={routePoints}
               markers={allMarkers}
               centerOn={routeCamera?.center ?? center}

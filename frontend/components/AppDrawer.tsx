@@ -3,7 +3,7 @@
  * Uses a Modal + slide animation — no @react-navigation/drawer dependency.
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -23,6 +23,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { navigationRef } from '../navigationRef';
 import { colors, spacing, typography, radius, shadows } from '../theme/colors';
 import { isAdminUser } from '../constants/admin';
+import { JOURNAL_V17 } from '../constants/journal';
+import { CoachChatSheet } from './CoachChatSheet';
+import Constants from 'expo-constants';
 
 const DRAWER_W = Math.min(Dimensions.get('window').width * 0.86, 340);
 
@@ -38,12 +41,18 @@ function goHomeScreen(screen: string, params?: Record<string, unknown>) {
 
 function goCommunityScreen(screen: string, params?: Record<string, unknown>) {
   if (!navigationRef.isReady()) return;
-  navigationRef.navigate('Community', { screen, params });
+  navigationRef.navigate('Community', { screen, params, initial: !JOURNAL_V17 });
+}
+
+function discoverWalks() {
+  if (!navigationRef.isReady()) return;
+  navigationRef.navigate('Activity', { screen: 'DiscoverWalks', initial: false });
 }
 
 export function AppDrawer({ visible, onClose }: Props) {
   const { user, logout, deleteAccount } = useAuth();
   const slide = useRef(new Animated.Value(-DRAWER_W)).current;
+  const [guideVisible, setGuideVisible] = useState(false);
 
   useEffect(() => {
     Animated.timing(slide, {
@@ -52,6 +61,20 @@ export function AppDrawer({ visible, onClose }: Props) {
       useNativeDriver: true,
     }).start();
   }, [visible, slide]);
+
+  // A fresh sheet checks opt-in and reloads history, including turns from a journey.
+  if (JOURNAL_V17 && guideVisible) {
+    return (
+      <CoachChatSheet
+        visible
+        onClose={() => setGuideVisible(false)}
+        onOptInPress={() => {
+          setGuideVisible(false);
+          goHomeScreen('CoachOptIn');
+        }}
+      />
+    );
+  }
 
   const pick = (fn: () => void) => {
     try {
@@ -69,6 +92,9 @@ export function AppDrawer({ visible, onClose }: Props) {
     iconColor: string = colors.primary,
   ) => (
     <Pressable
+      accessibilityRole={JOURNAL_V17 ? 'button' : undefined}
+      accessibilityLabel={JOURNAL_V17 ? label : undefined}
+      accessibilityHint={JOURNAL_V17 ? sub : undefined}
       onPress={() => pick(onPress)}
       style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
     >
@@ -120,7 +146,16 @@ export function AppDrawer({ visible, onClose }: Props) {
               '#7E57C2',
             )}
 
+            {JOURNAL_V17 && (
+              <>
+                <Text accessibilityRole="header" style={styles.section}>Discover</Text>
+                {row('leaf-outline', 'Neighbourhood', () => goCommunityScreen('Neighbourhood'), 'Scenic runs in your city', '#7E57C2')}
+                {row('map-outline', 'Discover walks', discoverWalks, 'Public walks nearby', colors.secondary)}
+              </>
+            )}
+
             <Text style={styles.section}>Runs & walks</Text>
+            {JOURNAL_V17 && row('sparkles-outline', 'Ask the Guide', () => setGuideVisible(true))}
             {row('bar-chart-outline', 'Run statistics', () => goHomeScreen('RunStats'), 'Charts, pace, rhythm', colors.primary)}
             {row('analytics-outline', 'Walk statistics', () => goHomeScreen('WalkStats'), 'Averages & totals', colors.secondary)}
 
@@ -128,9 +163,18 @@ export function AppDrawer({ visible, onClose }: Props) {
             {row('calendar-outline', 'Month & quarter in review', () => goHomeScreen('Reviews'), 'Wrapped summaries', '#7BAFA6')}
 
             <Text style={styles.section}>Tools</Text>
-            {row('barbell-outline', 'Gym', () => goHomeScreen('GymTab'), 'Strength sessions', '#C9907A')}
-            {row('scale-outline', 'Weight', () => goHomeScreen('WeightTab'), 'Track weight', '#7BAFA6')}
-            {row('footsteps-outline', 'High step days', () => goHomeScreen('StepsTab'), '15k / 20k / 25k days', '#D4BF85')}
+            {JOURNAL_V17 ? (
+              <>
+                {row('heart-outline', 'Health connections', () => goHomeScreen('HealthConnections'), 'Apple Health and workout imports')}
+                {row('archive-outline', 'Past records', () => goHomeScreen('PastRecords'), 'Gym, steps and weight', colors.secondaryDark)}
+              </>
+            ) : (
+              <>
+                {row('barbell-outline', 'Gym', () => goHomeScreen('GymTab'), 'Strength sessions', '#C9907A')}
+                {row('scale-outline', 'Weight', () => goHomeScreen('WeightTab'), 'Track weight', '#7BAFA6')}
+                {row('footsteps-outline', 'High step days', () => goHomeScreen('StepsTab'), '15k / 20k / 25k days', '#D4BF85')}
+              </>
+            )}
             {isAdminUser(user?.email) && Platform.OS === 'ios' ? (
               <>
                 {row(
@@ -192,7 +236,7 @@ export function AppDrawer({ visible, onClose }: Props) {
               <Text style={styles.dangerText}>Delete account</Text>
             </Pressable>
 
-            <Text style={styles.version}>ZenRun v1.6.0</Text>
+            <Text style={styles.version}>ZenRun v{Constants.expoConfig?.version}</Text>
           </ScrollView>
         </Animated.View>
       </View>

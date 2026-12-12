@@ -2,7 +2,7 @@
   "expo": {
     "name": "ZenRun",
     "slug": "runtracker",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -17,7 +17,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.phaedrus75.runzen",
-      "buildNumber": "50",
+      "buildNumber": "51",
       "appleTeamId": "45WAZFV76R",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -111,7 +111,7 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "ZenRun reads your watch workouts so they appear alongside your runs and walks on this iPhone.",
+          "NSHealthShareUsageDescription": "ZenRun can import workouts and fitness metrics. You can also show sleep before a run, daily steps, strength sessions and weight changes in your journal on this iPhone.",
           "NSHealthUpdateUsageDescription": "ZenRun stores your workouts so you can review them later. The actual recording happens on your Apple Watch.",
           "background": false
         }

@@ -6,6 +6,12 @@
 import { Platform } from 'react-native';
 import * as appleHealth from './appleHealth.ios';
 import { ANDROID_HEALTH_CONNECT_ENABLED } from '../constants/androidPhase1';
+import { JOURNAL_V17 } from '../constants/journal';
+import type { JournalReaders } from './journalHealth';
+
+// Select a single provider per display. A direct connector can supply just
+// one reader here without touching workout imports or the journal screens.
+export const journalReaders: JournalReaders = JOURNAL_V17 ? appleHealth.appleJournalReaders : {};
 
 export type {
   HealthActivityType,

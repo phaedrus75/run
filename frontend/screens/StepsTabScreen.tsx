@@ -70,7 +70,7 @@ export function StepsTabScreen({ navigation }: Props) {
   const onRefresh = () => { setRefreshing(true); fetchData(); };
 
   const renderEntry = ({ item }: { item: StepEntry }) => {
-    const date = new Date(item.date || item.created_at || Date.now());
+    const date = new Date(item.recorded_date || Date.now());
     const dateLabel = date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
     const steps = item.step_count?.toLocaleString() ?? '—';
     return (
@@ -102,7 +102,7 @@ export function StepsTabScreen({ navigation }: Props) {
     }
 
     const history = summary.monthly_history || [];
-    const maxDays = Math.max(1, ...history.map((m: any) => m.days_15k));
+    const maxDays = Math.max(1, ...history.map(m => m.days_15k));
 
     return (
       <View>
@@ -159,13 +159,13 @@ export function StepsTabScreen({ navigation }: Props) {
         {history.length > 0 && (
           <View style={[styles.statsCard, shadows.small, { marginTop: spacing.md }]}>
             <Text style={styles.statsCardTitle}>Monthly Breakdown</Text>
-            {history.map((month: any) => {
+            {history.map(month => {
               const only15k = month.days_15k - month.days_20k;
               const only20k = month.days_20k - month.days_25k;
               const only25k = month.days_25k - (month.days_30k || 0);
               const only30k = month.days_30k || 0;
               const total = month.days_15k;
-              const pct = maxDays > 0 ? `${(total / maxDays) * 100}%` : '0%';
+              const pct: `${number}%` = maxDays > 0 ? `${(total / maxDays) * 100}%` : '0%';
               return (
                 <View key={month.month} style={styles.chartRow}>
                   <Text style={styles.chartLabel}>{month.month.slice(0, 3)}</Text>

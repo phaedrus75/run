@@ -34,6 +34,8 @@ import { PhotoHeroCarousel } from './PhotoHeroCarousel';
 import { CoachNoteCard } from './CoachNoteCard';
 import { SourcePill } from './SourcePill';
 import { WorkoutMetricsCard } from './WorkoutMetricsCard';
+import { SleepBeforeRun } from './JournalHealth';
+import { runStart } from '../services/journalHealth';
 import { navigationRef } from '../navigationRef';
 import {
   photoApi,
@@ -440,6 +442,7 @@ export function EditRunModal({ visible, run, onClose, onSave, onDelete }: EditRu
 
   if (!run) return null;
 
+  const sleepAnchor = visible ? runStart(run) : null;
   const isOutdoor = category === 'outdoor';
   const isWatch = category === 'watch';
   const showsPhotoSection = isOutdoor || isWatch;
@@ -512,6 +515,7 @@ export function EditRunModal({ visible, run, onClose, onSave, onDelete }: EditRu
               hrZonesJson={run.hr_zones_json}
               hrRecoveryBpm={run.hr_recovery_bpm}
             />
+            {sleepAnchor != null && <SleepBeforeRun start={sleepAnchor} />}
           </View>
 
 

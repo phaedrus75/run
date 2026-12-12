@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors, shadows, radius, spacing, typography } from '../theme/colors';
@@ -631,7 +632,7 @@ export function ProfileScreen({ navigation, route }: { navigation: any; route?: 
           )}
         </TouchableOpacity>
 
-        <Text style={styles.version}>ZenRun v1.6.0</Text>
+        <Text style={styles.version}>ZenRun v{Constants.expoConfig?.version}</Text>
       </ScrollView>
     </View>
   );

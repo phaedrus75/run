@@ -20,6 +20,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors, shadows, radius, spacing, typography } from '../theme/colors';
 import { RunTypeButton } from '../components/RunTypeButton';
 import { runApi, levelApi } from '../services/api';
+import { JOURNAL_V17 } from '../constants/journal';
 
 const ALL_RUN_TYPES = ['1k', '2k', '3k', '5k', '8k', '10k', '15k', '18k', '21k'];
 
@@ -100,6 +101,8 @@ export function AddRunScreen({ navigation }: AddRunScreenProps) {
         run_type: runType,
         duration_seconds: durationSeconds,
         notes: notes || undefined,
+        // The picker captures a date only. Its clock time isn't a run finish.
+        source: JOURNAL_V17 ? 'manual' : undefined,
         completed_at: selectedDate.toISOString(),
         category: category,
       });

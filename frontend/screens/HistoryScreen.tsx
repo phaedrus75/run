@@ -37,6 +37,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { runApi, statsApi, stepsApi, gymApi, type Run, type StepEntry, type MonthInReview as MonthInReviewType, type GymWorkout } from '../services/api';
 import { GymTracker } from '../components/GymTracker';
 import { EditGymWorkoutModal } from '../components/EditGymWorkoutModal';
+import { JOURNAL_V17 } from '../constants/journal';
+import { PastRecordsScreen } from './PastRecordsScreen';
 
 const RUN_TYPES = ['all', '3k', '5k', '10k', '15k', '18k', '21k'];
 type CategoryFilter = 'all' | 'outdoor' | 'treadmill';
@@ -75,7 +77,21 @@ const getAvailableMonths = () => {
 
 type ActiveTab = 'runs' | 'steps' | 'gym';
 
-export function HistoryScreen({ navigation, route }: HistoryScreenProps) {
+export function HistoryScreen(props: HistoryScreenProps) {
+  // A restored History route can still carry a forced tab from an older build.
+  const mode = props.route?.params?.mode;
+  if (JOURNAL_V17 && (mode === 'steps' || mode === 'gym')) {
+    return (
+      <PastRecordsScreen
+        navigation={props.navigation}
+        route={{ name: mode === 'steps' ? 'StepsHistory' : 'GymHistory' }}
+      />
+    );
+  }
+  return <ActivityHistory {...props} />;
+}
+
+function ActivityHistory({ navigation, route }: HistoryScreenProps) {
   const { user } = useAuth();
   const mode: HistoryMode = route?.params?.mode;
   // When a mode is forced via params, lock the tab to that mode
@@ -339,7 +355,7 @@ export function HistoryScreen({ navigation, route }: HistoryScreenProps) {
     </View>
   );
   
-  const showTabs = !mode && (!!user?.beta_steps_enabled || !!user?.beta_gym_enabled);
+  const showTabs = !JOURNAL_V17 && !mode && (!!user?.beta_steps_enabled || !!user?.beta_gym_enabled);
 
   const screenTitle = mode === 'runs' ? 'Runs'
     : mode === 'steps' ? 'Step Days'

@@ -9,16 +9,18 @@ import {
 } from 'react-native';
 import { colors, shadows, radius, spacing, typography } from '../theme/colors';
 import { reflectionsApi } from '../services/api';
+import { ReflectionHealth } from './JournalHealth';
 
 const MOOD_EMOJIS = ['😌', '😊', '💪', '🌿', '🌧️'];
 
 interface WeeklyReflectionProps {
   weekComplete: boolean;
+  healthRefresh: number;
   existingReflection: { has_reflection: boolean; reflection?: string; mood?: string } | null;
   onSaved: () => void;
 }
 
-export function WeeklyReflection({ weekComplete: _weekComplete, existingReflection, onSaved }: WeeklyReflectionProps) {
+export function WeeklyReflection({ healthRefresh, existingReflection, onSaved }: WeeklyReflectionProps) {
   const [selectedMood, setSelectedMood] = useState('');
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -30,6 +32,7 @@ export function WeeklyReflection({ weekComplete: _weekComplete, existingReflecti
           <Text style={styles.reflectedMood}>{existingReflection.mood}</Text>
           <Text style={styles.reflectedLabel}>This week's reflection</Text>
         </View>
+        <ReflectionHealth refresh={healthRefresh} />
         {existingReflection.reflection ? (
           <Text style={styles.reflectedText}>{existingReflection.reflection}</Text>
         ) : null}
@@ -59,6 +62,7 @@ export function WeeklyReflection({ weekComplete: _weekComplete, existingReflecti
   return (
     <View style={[styles.card, shadows.small]}>
       <Text style={styles.prompt}>How did this week feel?</Text>
+      <ReflectionHealth refresh={healthRefresh} />
 
       <View style={styles.moodRow}>
         {MOOD_EMOJIS.map(emoji => (

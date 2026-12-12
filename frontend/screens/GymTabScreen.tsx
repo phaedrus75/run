@@ -67,7 +67,7 @@ export function GymTabScreen({ navigation }: Props) {
   const onRefresh = () => { setRefreshing(true); fetchData(); };
 
   const renderWorkout = ({ item }: { item: GymWorkout }) => {
-    const date = new Date(item.completed_at || item.created_at || Date.now());
+    const date = new Date(item.completed_at || Date.now());
     const dateLabel = date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
     return (
       <Pressable
@@ -78,7 +78,7 @@ export function GymTabScreen({ navigation }: Props) {
           <Ionicons name="barbell-outline" size={20} color={colors.primary} />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.workoutTitle}>{item.workout_type || 'Gym session'}</Text>
+          <Text style={styles.workoutTitle}>Gym session</Text>
           <Text style={styles.workoutMeta}>{dateLabel}{item.duration_minutes ? ` · ${item.duration_minutes} min` : ''}</Text>
         </View>
         <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
@@ -135,7 +135,7 @@ export function GymTabScreen({ navigation }: Props) {
         <FlatList
           data={[]}
           renderItem={() => null}
-          ListHeaderComponent={<GymStatsSection stats={stats} />}
+          ListHeaderComponent={stats ? <GymStatsSection stats={stats} /> : null}
           contentContainerStyle={styles.listContent}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         />
@@ -143,15 +143,17 @@ export function GymTabScreen({ navigation }: Props) {
 
       {showTracker && (
         <GymTracker
-          onClose={() => { setShowTracker(false); fetchData(); }}
+          onUpdate={() => { setShowTracker(false); fetchData(); }}
         />
       )}
 
       {editWorkout && (
         <EditGymWorkoutModal
+          visible
           workout={editWorkout}
           onClose={() => setEditWorkout(null)}
-          onUpdate={() => { setEditWorkout(null); fetchData(); }}
+          onSave={fetchData}
+          onDelete={fetchData}
         />
       )}
     </SafeAreaView>

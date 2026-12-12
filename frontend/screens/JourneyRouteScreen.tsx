@@ -21,6 +21,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -296,7 +297,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: radius.lg,
     borderTopRightRadius: radius.lg,
     maxHeight: '45%',
-    ...Platform.select({
+    ...Platform.select<ViewStyle>({
       ios: shadows.medium,
       android: { elevation: 8 },
       default: {},

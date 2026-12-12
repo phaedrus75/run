@@ -14,6 +14,8 @@ import { View, ActivityIndicator, StyleSheet, Alert } from 'react-native';
 
 import { navigationRef } from './navigationRef';
 import { DrawerProvider } from './contexts/DrawerContext';
+import { JournalHealthProvider } from './contexts/JournalHealthContext';
+import { JOURNAL_V17 } from './constants/journal';
 
 // 📱 Screens
 import { HomeScreen } from './screens/HomeScreen';
@@ -55,6 +57,8 @@ import { StartJourneyScreen } from './screens/StartJourneyScreen';
 import { JourneyPreviewScreen } from './screens/JourneyPreviewScreen';
 import { JourneyRouteScreen } from './screens/JourneyRouteScreen';
 import { AppleHealthImportScreen } from './screens/AppleHealthImportScreen';
+import { HealthConnectionsScreen } from './screens/HealthConnectionsScreen';
+import { PastRecordsScreen } from './screens/PastRecordsScreen';
 import { GoButton } from './components/GoButton';
 
 import './services/walkBackgroundTask';
@@ -75,9 +79,22 @@ function HomeStack() {
     <Stack.Navigator>
       <Stack.Screen name="HomeMain" component={HomeScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="GymTab" component={GymTabScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="StepsTab" component={StepsTabScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="WeightTab" component={WeightTabScreen} options={{ headerShown: false }} />
+      {JOURNAL_V17 ? (
+        <>
+          <Stack.Screen name="HealthConnections" component={HealthConnectionsScreen} options={{ title: 'Health connections' }} />
+          {['PastRecords', 'GymTab', 'StepsTab', 'WeightTab', 'GymHistory', 'StepsHistory'].map(name => (
+            <Stack.Screen key={name} name={name} component={PastRecordsScreen} options={{ title: 'Past records' }} />
+          ))}
+        </>
+      ) : (
+        <>
+          <Stack.Screen name="GymTab" component={GymTabScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="StepsTab" component={StepsTabScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="WeightTab" component={WeightTabScreen} options={{ headerShown: false }} />
+          <Stack.Screen name="GymHistory" component={HistoryScreen} initialParams={{ mode: 'gym' }} options={{ headerShown: false }} />
+          <Stack.Screen name="StepsHistory" component={HistoryScreen} initialParams={{ mode: 'steps' }} options={{ headerShown: false }} />
+        </>
+      )}
       <Stack.Screen name="WatchDiagnostics" component={WatchDiagnosticsScreen} options={{ headerShown: false }} />
       <Stack.Screen name="PhotoRecovery" component={PhotoRecoveryScreen} options={{ headerShown: false }} />
       <Stack.Screen name="About" component={AboutScreen} options={{ headerShown: false }} />
@@ -101,8 +118,6 @@ function HomeStack() {
           headerTintColor: colors.primary,
         }}
       />
-      <Stack.Screen name="GymHistory" component={HistoryScreen} initialParams={{ mode: 'gym' }} options={{ headerShown: false }} />
-      <Stack.Screen name="StepsHistory" component={HistoryScreen} initialParams={{ mode: 'steps' }} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }
@@ -178,8 +193,8 @@ function AlbumStack() {
 
 function CommunityStack() {
   return (
-    <Stack.Navigator>
-      <Stack.Screen name="CommunityHome" component={CommunityHomeScreen} options={{ headerShown: false }} />
+    <Stack.Navigator initialRouteName={JOURNAL_V17 ? 'CirclesList' : 'CommunityHome'}>
+      <Stack.Screen name="CommunityHome" component={JOURNAL_V17 ? CirclesScreen : CommunityHomeScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Neighbourhood" component={NeighbourhoodScreen} options={{ headerShown: false }} />
       <Stack.Screen name="CirclesList" component={CirclesScreen} options={{ headerShown: false }} />
       <Stack.Screen name="CircleSpace" component={CircleSpaceScreen} options={{ headerShown: false }} />
@@ -257,13 +272,23 @@ function MainTabs() {
         }}
       />
       <Tab.Screen name="Album" component={AlbumStack} options={{ tabBarLabel: 'Album' }} />
-      <Tab.Screen name="Community" component={CommunityStack} options={{ tabBarLabel: 'Community' }} />
+      <Tab.Screen
+        name="Community"
+        component={CommunityStack}
+        options={{
+          tabBarLabel: 'Community',
+          // Mount the stack before a Profile or Activity link can make Neighbourhood
+          // its root. Circles only fetches on focus.
+          lazy: !JOURNAL_V17,
+          popToTopOnBlur: JOURNAL_V17,
+        }}
+      />
     </Tab.Navigator>
   );
 }
 
 function AppNavigator() {
-  const { isLoading, isAuthenticated, needsOnboarding } = useAuth();
+  const { user, isLoading, isAuthenticated, needsOnboarding } = useAuth();
 
   if (isLoading) {
     return (
@@ -285,11 +310,12 @@ function AppNavigator() {
     return <OnboardingScreen navigation={null} />;
   }
 
+  const tabs = <DrawerProvider><MainTabs /></DrawerProvider>;
   return (
     <NavigationContainer ref={navigationRef}>
-      <DrawerProvider>
-        <MainTabs />
-      </DrawerProvider>
+      {JOURNAL_V17 && user ? (
+        <JournalHealthProvider key={user.id} account={user.id}>{tabs}</JournalHealthProvider>
+      ) : tabs}
     </NavigationContainer>
   );
 }

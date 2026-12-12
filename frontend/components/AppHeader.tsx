@@ -11,6 +11,7 @@ import { RhythmPlant } from './RhythmPlant';
 import { StreakModal } from './StreakModal';
 import { useDrawer } from '../contexts/DrawerContext';
 import { colors, spacing, typography } from '../theme/colors';
+import { JOURNAL_V17 } from '../constants/journal';
 
 export function AppHeader() {
   const { open } = useDrawer();
@@ -40,7 +41,13 @@ export function AppHeader() {
   return (
     <>
       <View style={styles.bar}>
-        <Pressable onPress={open} hitSlop={12} style={styles.iconBtn}>
+        <Pressable
+          accessibilityRole={JOURNAL_V17 ? 'button' : undefined}
+          accessibilityLabel={JOURNAL_V17 ? 'Open menu' : undefined}
+          onPress={open}
+          hitSlop={12}
+          style={styles.iconBtn}
+        >
           <Ionicons name="menu" size={26} color={colors.text} />
         </Pressable>
 

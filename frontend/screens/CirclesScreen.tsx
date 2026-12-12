@@ -23,6 +23,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, shadows, radius, spacing, typography } from '../theme/colors';
+import { AppHeader } from '../components/AppHeader';
+import { JOURNAL_V17 } from '../constants/journal';
 import { getToken } from '../services/auth';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -37,10 +39,13 @@ interface Circle {
   joined_at: string;
 }
 
-// Module-level cache so the Circles list renders instantly on every focus
-// after the first cold load. The fetch still runs in the background to
-// pick up new circles or member counts.
+// Only the legacy drill-down remounts on each visit. The journal tab keeps
+// its list in screen state so a new account never inherits the previous list.
 let circlesCache: Circle[] | null = null;
+
+function buttonProps(label?: string) {
+  return JOURNAL_V17 ? { accessibilityRole: 'button' as const, accessibilityLabel: label } : {};
+}
 
 export function CirclesScreen({ navigation }: any) {
   const { logout } = useAuth();
@@ -63,7 +68,7 @@ export function CirclesScreen({ navigation }: any) {
       });
       if (response.ok) {
         const data = await response.json();
-        circlesCache = data;
+        if (!JOURNAL_V17) circlesCache = data;
         setCircles(data);
       } else if (response.status === 401) {
         Alert.alert('Session Expired', 'Please log in again.', [
@@ -160,14 +165,19 @@ export function CirclesScreen({ navigation }: any) {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
+    <SafeAreaView style={styles.container} edges={JOURNAL_V17 ? ['top'] : undefined}>
+      {JOURNAL_V17 && <AppHeader />}
+      <View style={[styles.header, JOURNAL_V17 && styles.wrap]}>
         <Text style={styles.title}>Circles</Text>
         <View style={styles.headerButtons}>
-          <TouchableOpacity style={styles.headerButton} onPress={() => setShowJoinModal(true)}>
+          <TouchableOpacity {...buttonProps('Join circle')} style={styles.headerButton} onPress={() => setShowJoinModal(true)}>
             <Ionicons name="enter-outline" size={24} color={colors.primary} />
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.headerButton, styles.createButton]} onPress={() => setShowCreateModal(true)}>
+          <TouchableOpacity
+            {...buttonProps('Create circle')}
+            style={[styles.headerButton, styles.createButton]}
+            onPress={() => setShowCreateModal(true)}
+          >
             <Ionicons name="add" size={24} color={colors.surface} />
           </TouchableOpacity>
         </View>
@@ -186,12 +196,16 @@ export function CirclesScreen({ navigation }: any) {
             <Text style={styles.emptyText}>
               Run alongside friends. Create a circle or join one with an invite code.
             </Text>
-            <View style={styles.emptyButtons}>
-              <TouchableOpacity style={styles.emptyButton} onPress={() => setShowCreateModal(true)}>
-                <Text style={styles.emptyButtonText}>Create Circle</Text>
+            <View style={[styles.emptyButtons, JOURNAL_V17 && styles.wrapActions]}>
+              <TouchableOpacity {...buttonProps()} style={styles.emptyButton} onPress={() => setShowCreateModal(true)}>
+                <Text style={styles.emptyButtonText}>{JOURNAL_V17 ? 'Create circle' : 'Create Circle'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.emptyButton, styles.emptyButtonSecondary]} onPress={() => setShowJoinModal(true)}>
-                <Text style={[styles.emptyButtonText, styles.emptyButtonTextSecondary]}>Join Circle</Text>
+              <TouchableOpacity
+                {...buttonProps()}
+                style={[styles.emptyButton, styles.emptyButtonSecondary]}
+                onPress={() => setShowJoinModal(true)}
+              >
+                <Text style={[styles.emptyButtonText, styles.emptyButtonTextSecondary]}>{JOURNAL_V17 ? 'Join circle' : 'Join Circle'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -199,6 +213,7 @@ export function CirclesScreen({ navigation }: any) {
           circles.map(circle => (
             <TouchableOpacity
               key={circle.id}
+              {...buttonProps()}
               style={[styles.circleCard, shadows.small]}
               onPress={() => navigation.navigate('CircleSpace', { circleId: circle.id, circleName: circle.name })}
             >
@@ -219,7 +234,7 @@ export function CirclesScreen({ navigation }: any) {
       <Modal visible={showCreateModal} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowCreateModal(false)}>
         <View style={styles.modalContainer}>
           <View style={styles.modalHeader}>
-            <TouchableOpacity onPress={() => setShowCreateModal(false)}>
+            <TouchableOpacity {...buttonProps('Close')} onPress={() => setShowCreateModal(false)}>
               <Ionicons name="close" size={28} color={colors.text} />
             </TouchableOpacity>
             <Text style={styles.modalTitle}>Create Circle</Text>
@@ -236,7 +251,7 @@ export function CirclesScreen({ navigation }: any) {
               placeholderTextColor={colors.textLight}
               maxLength={30}
             />
-            <TouchableOpacity style={[styles.submitButton, isSubmitting && styles.buttonDisabled]} onPress={handleCreateCircle} disabled={isSubmitting}>
+            <TouchableOpacity {...buttonProps('Create circle')} style={[styles.submitButton, isSubmitting && styles.buttonDisabled]} onPress={handleCreateCircle} disabled={isSubmitting}>
               {isSubmitting ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.submitButtonText}>Create Circle</Text>}
             </TouchableOpacity>
           </View>
@@ -247,7 +262,7 @@ export function CirclesScreen({ navigation }: any) {
       <Modal visible={showJoinModal} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowJoinModal(false)}>
         <View style={styles.modalContainer}>
           <View style={styles.modalHeader}>
-            <TouchableOpacity onPress={() => setShowJoinModal(false)}>
+            <TouchableOpacity {...buttonProps('Close')} onPress={() => setShowJoinModal(false)}>
               <Ionicons name="close" size={28} color={colors.text} />
             </TouchableOpacity>
             <Text style={styles.modalTitle}>Join Circle</Text>
@@ -265,7 +280,7 @@ export function CirclesScreen({ navigation }: any) {
               autoCapitalize="characters"
               maxLength={10}
             />
-            <TouchableOpacity style={[styles.submitButton, isSubmitting && styles.buttonDisabled]} onPress={handleJoinCircle} disabled={isSubmitting}>
+            <TouchableOpacity {...buttonProps('Join circle')} style={[styles.submitButton, isSubmitting && styles.buttonDisabled]} onPress={handleJoinCircle} disabled={isSubmitting}>
               {isSubmitting ? <ActivityIndicator color={colors.surface} /> : <Text style={styles.submitButtonText}>Join Circle</Text>}
             </TouchableOpacity>
           </View>
@@ -337,6 +352,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.md,
   },
+  wrap: { flexWrap: 'wrap' },
+  wrapActions: { flexWrap: 'wrap', justifyContent: 'center' },
   emptyButton: {
     backgroundColor: colors.primary,
     paddingHorizontal: spacing.lg,

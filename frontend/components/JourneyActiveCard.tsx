@@ -300,7 +300,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     paddingTop: spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: colors.borderLight ?? colors.border,
+    borderTopColor: colors.border,
     fontSize: typography.sizes.sm,
     color: colors.textSecondary,
     fontStyle: 'italic',

@@ -28,14 +28,22 @@ import { Platform } from 'react-native';
 import {
   isHealthDataAvailable,
   requestAuthorization,
+  queryCategorySamples,
+  queryStatisticsCollectionForQuantity,
+  CategoryValueSleepAnalysis,
   queryWorkoutSamples,
   queryQuantitySamples,
   WorkoutActivityType,
   WorkoutTypeIdentifier,
   WorkoutRouteTypeIdentifier,
+  type ObjectTypeIdentifier,
   type WorkoutProxyTyped,
   type WorkoutRouteLocation,
 } from '@kingstinct/react-native-healthkit';
+import {
+  sleepSummary, stepSummary, strengthSummary, weightSummary,
+  type JournalReader, type JournalReaders, type Metric,
+} from './journalHealth';
 
 import {
   runApi,
@@ -554,7 +562,7 @@ function pickStringCandidate(value: unknown): string | null {
   return t;
 }
 
-function readSourceLabel(w: WorkoutProxyTyped): string {
+function readSourceLabel(w: { sourceRevision?: unknown; device?: unknown; metadata?: unknown }): string {
   // Order of preference:
   //   1. Recording device name (e.g. "Apple Watch", "Munshi's iPhone")
   //   2. Recording app's friendly name from a known bundle ID
@@ -589,6 +597,66 @@ function readSourceLabel(w: WorkoutProxyTyped): string {
 
   return 'Apple Health';
 }
+
+// The journal never uses the importer's broad permission request, dedupe API,
+// or upload path. Each switch authorises just its own display.
+function journalReader<K extends Metric>(
+  identifier: ObjectTypeIdentifier,
+  read: JournalReader<K>['read'],
+): JournalReader<K> {
+  return {
+    providerId: SOURCE,
+    providerName: 'Apple Health',
+    available: getAvailability,
+    requestAccess: () => requestAuthorization({ toRead: [identifier], toShare: [] }),
+    read,
+  };
+}
+
+const SLEEP_IDENTIFIER = 'HKCategoryTypeIdentifierSleepAnalysis' as const;
+
+export const appleJournalReaders: JournalReaders = {
+  sleep: journalReader<'sleep'>(SLEEP_IDENTIFIER, async window => {
+    const rows = await queryCategorySamples(SLEEP_IDENTIFIER, { filter: { date: window }, limit: 0 });
+    const sleep = CategoryValueSleepAnalysis;
+    const asleep = [sleep.asleepUnspecified, sleep.asleepCore, sleep.asleepDeep, sleep.asleepREM];
+    return sleepSummary(window, rows.filter(s => asleep.includes(s.value)).map(s => ({
+      date: s.startDate, end: s.endDate, source: readSourceLabel(s),
+    })));
+  }),
+  steps: journalReader<'steps'>(STEP_COUNT_IDENTIFIER, async window => {
+    // HealthKit resolves overlapping Watch, phone and third-party step samples.
+    // Summing per-device totals here would count the same steps twice.
+    const rows = await queryStatisticsCollectionForQuantity(
+      STEP_COUNT_IDENTIFIER, ['cumulativeSum'], window.startDate, { day: 1 },
+      { unit: 'count', filter: { date: window } },
+    );
+    return stepSummary(window, rows.flatMap(row => {
+      if (!row.startDate || !row.sumQuantity) return [];
+      const sources = row.sources ?? [];
+      const source = sources.length > 1 ? 'Multiple sources'
+        : readSourceLabel({ sourceRevision: { source: sources[0] } });
+      return [{ date: row.startDate, steps: row.sumQuantity.quantity, source }];
+    }));
+  }),
+  strength: journalReader<'strength'>(WorkoutTypeIdentifier, async window => {
+    const workouts = await queryWorkoutSamples({ filter: { date: window }, limit: 0 });
+    return strengthSummary(window, workouts.filter(w =>
+      w.workoutActivityType === WorkoutActivityType.traditionalStrengthTraining ||
+      w.workoutActivityType === WorkoutActivityType.functionalStrengthTraining
+    ).map(w => ({
+      date: w.startDate, end: w.endDate, uuid: w.uuid, source: readSourceLabel(w),
+    })));
+  }),
+  weight: journalReader<'weight'>(BODY_MASS_IDENTIFIER, async window => {
+    const rows = await queryQuantitySamples(BODY_MASS_IDENTIFIER, {
+      filter: { date: window }, unit: 'lb', limit: 0,
+    });
+    return weightSummary(window, rows.map(s => ({
+      date: s.startDate, lbs: s.quantity, source: readSourceLabel(s),
+    })));
+  }),
+};
 
 // ---------------------------------------------------------------------
 //  Importing

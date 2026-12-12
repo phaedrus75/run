@@ -29,6 +29,9 @@ import ConfettiCannon from 'react-native-confetti-cannon';
 import { useRoute, useFocusEffect } from '@react-navigation/native';
 import { colors, shadows, radius, spacing, typography } from '../theme/colors';
 import { useAuth } from '../contexts/AuthContext';
+import { JOURNAL_V17 } from '../constants/journal';
+import { useJournalSettings } from '../contexts/JournalHealthContext';
+import { journalWeekStart } from '../services/journalHealth';
 import {
   GoalsProgress as GoalsProgressComponent,
   WeekSummaryCard,
@@ -38,6 +41,7 @@ import { AchievementDetailModal } from '../components/AchievementDetailModal';
 import { MilestoneUnlockSequence } from '../components/MilestoneUnlockSequence';
 import { AppHeader } from '../components/AppHeader';
 import { WeeklyReflection } from '../components/WeeklyReflection';
+import { StepsWeek } from '../components/JournalHealth';
 import { CoachTodayCard } from '../components/CoachTodayCard';
 import { CoachChatSheet } from '../components/CoachChatSheet';
 import { StartCoachRunModal } from '../components/StartCoachRunModal';
@@ -93,9 +97,14 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   const [achievementsData, setAchievementsData] = useState<AchievementsData | null>(null);
   const [dailyWisdom, setDailyWisdom] = useState<DailyWisdom | null>(null);
   const [seasonalMarkers, setSeasonalMarkers] = useState<SeasonalMarker[]>([]);
-  const [currentReflection, setCurrentReflection] = useState<{ has_reflection: boolean; reflection?: string; mood?: string } | null>(null);
+  const journalDay = useJournalSettings()?.day;
+  const week = journalDay == null ? undefined : +journalWeekStart(new Date(journalDay));
+  const [currentReflection, setCurrentReflection] = useState<{
+    week?: number; data: Awaited<ReturnType<typeof reflectionsApi.getCurrent>>;
+  } | null>(null);
   const [recentPhotos, setRecentPhotos] = useState<AlbumPhoto[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [healthRefresh, setHealthRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   
   // Level upgrade state
@@ -169,7 +178,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
         }
         if (wisdomData) setDailyWisdom(wisdomData);
         setSeasonalMarkers(markersData?.markers || []);
-        if (reflectionData) setCurrentReflection(reflectionData);
+        if (reflectionData) setCurrentReflection({ week, data: reflectionData });
       } catch (e) {
         console.log('Secondary data fetch partial failure');
       }
@@ -196,14 +205,9 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
-  
-  // 🎬 Fetch on mount
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
-  
-  // 🔄 Refetch when screen comes into focus (e.g., after deleting a run)
+  }, [week]);
+
+  // Refresh on initial focus, returning to Home and the local Monday rollover.
   useFocusEffect(
     useCallback(() => {
       fetchData();
@@ -245,6 +249,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
   // 🔄 Pull to refresh
   const onRefresh = useCallback(() => {
     setRefreshing(true);
+    setHealthRefresh(n => n + 1);
     fetchData();
   }, [fetchData]);
   
@@ -297,7 +302,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
 
         {/* 🧠 Coach's note for today — quiet by default, only renders if opted in */}
         <CoachTodayCard
-          onAskPress={() => setCoachChatVisible(true)}
+          onAskPress={JOURNAL_V17 ? undefined : () => setCoachChatVisible(true)}
           onOptInPress={() => navigation.navigate('CoachOptIn')}
           onRunPress={() => setCoachRunPickerVisible(true)}
         />
@@ -469,6 +474,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
           runsThisWeek={stats?.runs_this_week || 0}
           kmThisWeek={stats?.km_this_week || 0}
         />
+        <StepsWeek refresh={healthRefresh} />
 
         {/* Seasonal Markers */}
         {seasonalMarkers.length > 0 && (
@@ -484,9 +490,11 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
         
         {/* Weekly Reflection */}
         <WeeklyReflection
+          key={week}
+          healthRefresh={healthRefresh}
           weekComplete={streakProgress?.is_complete || false}
-          existingReflection={currentReflection}
-          onSaved={() => reflectionsApi.getCurrent().then(setCurrentReflection).catch(() => {})}
+          existingReflection={currentReflection?.week === week ? currentReflection?.data ?? null : null}
+          onSaved={() => reflectionsApi.getCurrent().then(data => setCurrentReflection({ week, data })).catch(() => {})}
         />
 
         {/* 🎯 Goals Progress */}
@@ -565,14 +573,16 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
         onClose={() => setHomeBadgeDetail(null)}
       />
 
-      <CoachChatSheet
-        visible={coachChatVisible}
-        onClose={() => setCoachChatVisible(false)}
-        onOptInPress={() => {
-          setCoachChatVisible(false);
-          navigation.navigate('CoachOptIn');
-        }}
-      />
+      {!JOURNAL_V17 && (
+        <CoachChatSheet
+          visible={coachChatVisible}
+          onClose={() => setCoachChatVisible(false)}
+          onOptInPress={() => {
+            setCoachChatVisible(false);
+            navigation.navigate('CoachOptIn');
+          }}
+        />
+      )}
 
       <StartCoachRunModal
         visible={coachRunPickerVisible}

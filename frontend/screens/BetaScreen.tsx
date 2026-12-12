@@ -21,6 +21,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { JOURNAL_V17 } from '../constants/journal';
 import { useAuth } from '../contexts/AuthContext';
 import { colors, spacing, typography, radius, shadows } from '../theme/colors';
 
@@ -111,8 +112,9 @@ export function BetaScreen({ navigation }: Props) {
   const enabledFor = (f: FeatureRow) =>
     f.alwaysVisible || (f.betaKey ? !!user?.[f.betaKey] : true);
 
-  const enabled = FEATURES.filter(enabledFor);
-  const locked = FEATURES.filter((f) => !enabledFor(f));
+  const features = JOURNAL_V17 ? FEATURES.filter(f => !f.betaKey) : FEATURES;
+  const enabled = features.filter(enabledFor);
+  const locked = features.filter((f) => !enabledFor(f));
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>

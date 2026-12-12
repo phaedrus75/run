@@ -835,6 +835,22 @@ def run_migrations():
                 _sqlite_col("runs", "external_id", "external_id VARCHAR")
                 _sqlite_col("walks", "source", "source VARCHAR DEFAULT 'live'")
                 _sqlite_col("walks", "external_id", "external_id VARCHAR")
+                # create_all only creates new tables. Upgrade populated local
+                # databases to the same workout columns as PostgreSQL.
+                for table in ("runs", "walks"):
+                    for column in (
+                        "calories_kcal", "avg_hr_bpm", "max_hr_bpm", "avg_cadence_spm",
+                        "splits_json", "hr_zones_json", "hr_recovery_bpm", "workout_events_json",
+                    ):
+                        model = Base.metadata.tables[table]
+                        _sqlite_col(table, column, f"{column} {model.c[column].type}")
+                    conn.execute(text(
+                        f"CREATE INDEX IF NOT EXISTS idx_{table}_external "
+                        f"ON {table}(user_id, source, external_id)"
+                    ))
+                conn.commit()
+                _sqlite_col("users", "max_hr_bpm", "max_hr_bpm INTEGER")
+                _sqlite_col("users", "max_hr_age", "max_hr_age INTEGER")
                 # ⚖️🍎 Weight auto-sync from HealthKit
                 _sqlite_col("weights", "source", "source VARCHAR DEFAULT 'manual'")
                 _sqlite_col("weights", "external_id", "external_id VARCHAR")
@@ -1550,6 +1566,30 @@ def _check_upgrade_eligibility(db: Session, user_id: int, max_distance: str) -> 
 # 🏃 RUN ENDPOINTS
 # ==========================================
 
+def _existing_workout(db: Session, user_id: int, model, source: Optional[str], external_id: Optional[str]):
+    """Serialise retries through the insert commit, including concurrent imports.
+
+    The picker treats an upstream ID as one workout across runs and walks.
+    Keep existing rows intact, even if a previous client imported duplicates.
+    """
+    if not external_id or not source or source in ("manual", "live"):
+        return None
+    if db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+    else:
+        db.query(User.id).filter(User.id == user_id).with_for_update().one()
+
+    key = dict(user_id=user_id, source=source, external_id=external_id)
+    existing = db.query(model).filter_by(**key).order_by(model.id).first()
+    if existing is None:
+        other = Walk if model is Run else Run
+        if db.query(other.id).filter_by(**key).first() is not None:
+            raise HTTPException(status_code=409, detail="Workout already imported as another activity type")
+    return existing
+
+
 @app.post("/runs", response_model=RunResponse)
 def create_run(
     run: RunCreate, 
@@ -1576,23 +1616,9 @@ def create_run(
     if getattr(run, "external_id", None):
         run.external_id = _sanitize_text(run.external_id, max_length=120)
 
-    # 🍎 Dedupe HealthKit / external imports. If we've already stored a
-    # run with the same (user_id, source, external_id) tuple, return it
-    # idempotently instead of inserting a duplicate. This means the
-    # frontend can re-run the import flow safely after a crash or
-    # intermittent network failure.
-    if run.external_id and (run.source or "live") != "live":
-        existing = (
-            db.query(Run)
-            .filter(
-                Run.user_id == current_user.id,
-                Run.source == run.source,
-                Run.external_id == run.external_id,
-            )
-            .first()
-        )
-        if existing is not None:
-            return format_run_response(existing, db=db)
+    existing = _existing_workout(db, current_user.id, Run, run.source, run.external_id)
+    if existing is not None:
+        return format_run_response(existing, db=db)
 
     db_run = crud.create_run(db=db, run=run, user_id=current_user.id)
 
@@ -5102,22 +5128,10 @@ def create_walk_endpoint(
     if external_id:
         external_id = _sanitize_text(str(external_id), max_length=120)
 
-    # 🍎 Dedupe HealthKit imports — same contract as POST /runs above.
-    if external_id and (source or "live") != "live":
-        existing = (
-            db.query(Walk)
-            .filter(
-                Walk.user_id == current_user.id,
-                Walk.source == source,
-                Walk.external_id == external_id,
-            )
-            .first()
-        )
-        if existing is not None:
-            photo_count = (
-                db.query(WalkPhoto).filter(WalkPhoto.walk_id == existing.id).count()
-            )
-            return _walk_to_dict(existing, photo_count=photo_count)
+    existing = _existing_workout(db, current_user.id, Walk, source, external_id)
+    if existing is not None:
+        photo_count = db.query(WalkPhoto).filter(WalkPhoto.walk_id == existing.id).count()
+        return _walk_to_dict(existing, photo_count=photo_count)
 
     started_at = payload.get("started_at")
     ended_at = payload.get("ended_at")
@@ -7086,7 +7100,7 @@ def _build_journey_map_context(
                 Walk.user_id == user.id,
                 Walk.route_polyline.isnot(None),
             )
-            .order_by(Walk.completed_at.desc().nullslast())
+            .order_by(Walk.ended_at.desc().nullslast())
             .limit(remaining)
             .all()
         )

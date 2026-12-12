@@ -88,7 +88,7 @@ export function CoachTodayCard({ onAskPress, onOptInPress, onRunPress }: Props) 
   // The Today card is opt-in-only. We render NOTHING when the coach is off
   // or when the user has chosen to hide today's card — the home screen has
   // its own opt-in surface in Profile and we don't want a recurring nag.
-  if (state.phase === 'opted_out' || state.phase === 'disabled_card' || state.phase === 'error') {
+  if (state.phase !== 'ok') {
     return null;
   }
 

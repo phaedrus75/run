@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
+    "test:journal-health": "node --experimental-strip-types --test ./scripts/journal-health.test.mjs",
     "test:watch-bridge": "node ./scripts/verify-watch-bridge-payload.mjs",
     "start": "expo start",
     "android": "expo run:android",

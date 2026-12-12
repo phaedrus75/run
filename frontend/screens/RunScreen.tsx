@@ -27,6 +27,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system/legacy';
 import { MAX_PHOTOS_PER_ACTIVITY } from '../constants/photos';
+import { JOURNAL_V17 } from '../constants/journal';
 import { colors, spacing, typography, radius, shadows } from '../theme/colors';
 import { RunTypeButton } from '../components/RunTypeButton';
 import { Timer } from '../components/Timer';
@@ -304,6 +305,7 @@ export function RunScreen({ navigation }: RunScreenProps) {
       const run = await runApi.create({
         run_type: selectedType,
         duration_seconds: totalSeconds,
+        source: JOURNAL_V17 ? 'manual' : undefined,
         category: category,
       });
       processRunResult(run, totalSeconds, selectedType);
