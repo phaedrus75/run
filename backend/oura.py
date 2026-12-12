@@ -22,9 +22,8 @@ router = APIRouter(include_in_schema=False)
 log = logging.getLogger("zenrun.oura")
 
 
-def granted(raw):
-    # Oura's consent service reports requested scopes as `extapi:<scope>`.
-    return {s.removeprefix("extapi:") for s in raw.split()}
+OAUTH_ERRORS = {"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+                "unsupported_grant_type", "invalid_scope", "access_denied"}
 
 
 def settings():
@@ -152,6 +151,14 @@ def token(body: Annotated[Exchange | Refresh, Body(discriminator="grant_type")],
     status, data = _provider("POST", "/oauth/token", form)
     if status == 429:
         raise failure(429, "Try again later.")
+    if status != 200:
+        # Log only the standard OAuth error code; Oura's description can echo request values.
+        try:
+            code = json.loads(data).get("error")
+        except (ValueError, AttributeError):
+            code = None
+        log.warning("Oura %s failed: HTTP %s %s", body.grant_type, status,
+                    code if code in OAUTH_ERRORS else "unrecognized")
     if status in (400, 401, 403):
         raise failure(403, "Reconnect Oura in Health connections.")
     if status != 200:
