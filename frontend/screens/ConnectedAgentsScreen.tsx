@@ -164,7 +164,7 @@ export function ConnectedAgentsScreen({ navigation }: { navigation: Navigation }
                   reads={list.reads_enabled} disabled={blocked} change={change} />} />
             </>
           )}
-          <Disclosure />
+          <Disclosure importsIncluded={list.imports_included} />
           {list.reads_enabled && (
             <Action label="Connect an agent" primary disabled={blocked} onPress={() => navigation.navigate('AgentSetup')} />
           )}

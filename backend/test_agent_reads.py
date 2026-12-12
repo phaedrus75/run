@@ -41,7 +41,7 @@ class AgentReadTests(unittest.TestCase):
             table.create(self.engine)
         self.db = self.enterContext(Session(self.engine))
         self.ctx = SimpleNamespace(
-            db=self.db,
+            db=self.db, include_imports=False,
             connection=SimpleNamespace(id="connection-one", user_id=1, time_zone="America/New_York"),
             now=datetime(2026, 3, 9, 4, 30),  # Monday 00:30 after the spring clock change
         )
@@ -68,7 +68,7 @@ class AgentReadTests(unittest.TestCase):
     def unlock(self, key, instant, user=1):
         return self.models.UserAchievement(user_id=user, achievement_id=key, unlocked_at=instant)
 
-    def get(self, path, status=200, **params):
+    def get(self, path, status=200, *, unavailable=False, **params):
         response = self.client.get("/agent/v1/" + path, params=params)
         self.assertEqual(response.status_code, status, response.text)
         if status != 200:
@@ -76,6 +76,16 @@ class AgentReadTests(unittest.TestCase):
         body = response.json()
         self.assertEqual(body.pop("as_of"), self.ctx.now.isoformat() + "+00:00")
         self.assertEqual(body.pop("time_zone"), self.ctx.connection.time_zone)
+        coverage, note = body.pop("coverage"), body.pop("coverage_note")
+        if unavailable:
+            self.assertEqual(coverage, "unavailable")
+            self.assertIn("milestone", note)
+        elif self.ctx.include_imports:
+            self.assertEqual(coverage, "full_journal")
+            self.assertIsNone(note)
+        else:
+            self.assertEqual(coverage, "zenrun_only")
+            self.assertIn("Imported workouts are excluded", note)
         return body
 
     def test_connector_contract_and_empty_journal(self):
@@ -112,6 +122,7 @@ class AgentReadTests(unittest.TestCase):
         self.assertEqual(self.get("journeys/active"), {"journey": None})
 
     def test_summary_uses_finish_time_and_sums_before_rounding(self):
+        self.ctx.include_imports = True
         midnight = datetime(2026, 3, 9, 4)
         self.save(
             self.run_row(midnight, 1.004, source="apple_health", circles_share=False),
@@ -134,6 +145,7 @@ class AgentReadTests(unittest.TestCase):
         self.assertEqual(previous["runs"]["distance_km"], 7)
 
     def test_activities_local_seven_dates_and_disclosure(self):
+        self.ctx.include_imports = True
         start = datetime(2026, 3, 3, 5)
         self.save(
             self.run_row(start - timedelta(seconds=1), 10),
@@ -153,6 +165,44 @@ class AgentReadTests(unittest.TestCase):
             ], "next_cursor": None,
         })
         self.assertEqual(len(self.get("activities", since="2026-03-02")["items"]), 4)
+
+    def test_coverage_filters_before_totals_pagination_and_journey_progress(self):
+        now = self.ctx.now
+        self.save(
+            self.models.Journey(id=1, user_id=1, name="Test", tier="75k", target_distance_km=75,
+                                max_days=3, started_at=now - timedelta(days=1), status="active"),
+            self.run_row(now, 10, source="apple_health", journey_id=1),
+            self.walk_row(now, 8, source="health_connect", journey_id=1),
+            self.walk_row(now, 9, source="future_import"),
+            self.run_row(now, 7, source=null()),
+            self.run_row(now, 5, source="live", journey_id=1),
+            self.run_row(now - timedelta(minutes=1), 3, source="manual", journey_id=1),
+            self.walk_row(now - timedelta(minutes=2), 4, source="agent", journey_id=1),
+            self.unlock("first_run", now),
+        )
+        totals = self.get("summary")
+        self.assertEqual(totals["runs"], {"count": 2, "distance_km": 8, "duration_seconds": 600})
+        self.assertEqual(totals["walks"], {"count": 1, "distance_km": 4, "duration_seconds": 600})
+        first = self.get("activities", limit=2)
+        self.assertIsNotNone(first["next_cursor"])
+        last = self.get("activities", cursor=first["next_cursor"])
+        self.assertIsNone(last["next_cursor"])
+        self.assertEqual([r["distance_km"] for r in first["items"] + last["items"]], [5, 3, 4])
+        progress = self.get("journeys/active")["journey"]
+        self.assertEqual((progress["covered_km"], progress["remaining_km"]), (12, 63))
+        self.assertEqual(self.get("milestones", unavailable=True), {"items": [], "next_cursor": None})
+
+        self.ctx.include_imports = True
+        self.get("activities", 422, cursor=first["next_cursor"])
+        self.assertEqual(self.get("journeys/active")["journey"]["covered_km"], 30)
+        self.assertEqual(self.get("milestones")["items"][0]["id"], "first_run")
+
+    def test_historical_import_withholds_only_its_owners_milestones(self):
+        self.save(self.unlock("first_walk", self.ctx.now), self.unlock("first_walk", self.ctx.now, user=2),
+                  self.walk_row(self.ctx.now - timedelta(days=200), 2, user=2, source="apple_health"))
+        self.assertEqual(len(self.get("milestones")["items"]), 1)
+        self.ctx.connection.user_id = 2
+        self.assertEqual(self.get("milestones", unavailable=True)["items"], [])
 
     def test_pagination_is_stable_for_ties_and_newer_inserts(self):
         finish = self.ctx.now - timedelta(hours=1)

@@ -105,6 +105,26 @@ class ConnectorTests(unittest.TestCase):
             self.assertEqual(db.get(self.core.AgentConnection, cid).token_hash,
                              self.core.digest(agent["Authorization"].split()[1]))
 
+    def test_existing_import_allows_setup_but_still_counts_for_duplicate_checks(self):
+        self.send("POST", "/walks", json=dict(self.fields, duration_seconds=3600, distance_km=4,
+                                              source="apple_health", external_id="prior-import"))
+        listing = self.send("GET", "/me/agents")
+        self.assertTrue(listing["reads_enabled"] and listing["proposals_enabled"])
+        self.assertFalse(listing["imports_included"])
+        _, agent = self.connect(propose_walks=True)
+        self.assertEqual(self.send("GET", "/agent/v1/activities", agent)["items"], [])
+        receipt = self.propose(agent, **self.fields)
+        path = "/me/agents/proposals/" + receipt["proposal_id"]
+        review = self.send("POST", path + "/preview", json={})
+        self.assertTrue(review["duplicates"])
+        result = self.send("POST", path + "/approve", status=409,
+                           json={"preview_version": review["preview_version"], "confirm_distinct": True})
+        self.assertEqual(result["code"], "exact_duplicate")
+        self.assertEqual(len(self.send("GET", "/walks")), 1)
+        os.environ["ZENRUN_AGENT_IMPORTS_REVIEWED"] = "1"
+        self.assertTrue(self.send("GET", "/me/agents")["imports_included"])
+        self.assertEqual(len(self.send("GET", "/agent/v1/activities", agent)["items"]), 1)
+
     def test_missed_walk_concurrent_approval_and_later_import(self):
         cid, agent = self.connect(propose_walks=True)
         self.propose(agent, status=403, kind="run")
@@ -142,7 +162,10 @@ class ConnectorTests(unittest.TestCase):
         self.send("POST", "/walks", status=409, json=payload)
         self.send("POST", "/walks", status=409, json=dict(payload, distance_km=4.1, confirm_distinct="true"))
         self.send("POST", "/walks", json=dict(payload, distance_km=4.1))
-        self.send("GET", "/agent/v1/summary", agent, 403)
+        summary = self.send("GET", "/agent/v1/summary", agent, params={"week_of": self.day})
+        self.assertEqual(summary["coverage"], "zenrun_only")
+        self.assertEqual(summary["walks"], {"count": 1, "distance_km": 4, "duration_seconds": 3600})
+        self.assertTrue(self.send("GET", "/me/agents")["reads_enabled"])
         self.send("DELETE", "/me/agents/" + cid, status=204)
         self.assertEqual(self.send("GET", "/walks/" + str(saved[0]["id"]))["agent_name"], "Muse")
         self.send("DELETE", "/walks/" + str(saved[0]["id"]))

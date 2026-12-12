@@ -15,7 +15,7 @@ import agent_activity
 from agent_api import no_store, service_url
 from agent_core import (
     AgentConnection, AgentEvent, AgentProposal, close_pending, digest, expire_pending,
-    fail, lock_owner, proposals_enabled, reads_enabled, record,
+    fail, imports_reviewed, lock_owner, proposals_enabled, reads_enabled, record,
 )
 from auth import require_auth
 from database import SessionLocal, get_db
@@ -64,7 +64,7 @@ class Owner:
         return row
 
     def require_access(self, proposals=False):
-        if not reads_enabled(self.db, self.id) or (proposals and not proposals_enabled()):
+        if not reads_enabled() or (proposals and not proposals_enabled()):
             raise fail(403, "disabled", "This operation is paused.")
 
 
@@ -125,9 +125,9 @@ def connections(cursor: str | None = None, ctx: Owner = Depends(owner)):
     ).group_by(AgentProposal.connection_id).all())
     page = _page(ctx.connections(), AgentConnection, AgentConnection.created_at, cursor,
                  lambda c: _connection(c, counts.get(c.id, 0)))
-    enabled = reads_enabled(ctx.db, ctx.id)
+    enabled = reads_enabled()
     return dict(**page, reads_enabled=enabled, proposals_enabled=enabled and proposals_enabled(),
-                pending_count=sum(counts.values()))
+                imports_included=imports_reviewed(), pending_count=sum(counts.values()))
 
 
 @router.post("", status_code=201)

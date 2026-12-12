@@ -140,7 +140,7 @@ export function AgentSetupScreen({ navigation }: { navigation: { goBack: () => v
         </View>
       ) : (
         <>
-          <Disclosure />
+          <Disclosure importsIncluded={list?.imports_included} />
           <View style={styles.card}>
             <Text style={styles.title}>Connection name</Text>
             <TextInput
@@ -165,7 +165,7 @@ export function AgentSetupScreen({ navigation }: { navigation: { goBack: () => v
             {stale ? <Text style={styles.warning}>Pull to refresh before connecting.</Text>
               : !list?.reads_enabled && <Text style={styles.warning}>New connections are paused.</Text>}
             {busy && <Text style={styles.note}>Stay here to receive your one-time credential.</Text>}
-            <Action primary label={busy ? 'Connecting…' : 'Connect an agent'} disabled={disabled || !name.trim() || !zoneValid} onPress={create} />
+            <Action primary label={busy ? 'Connecting…' : 'Allow access and connect'} disabled={disabled || !name.trim() || !zoneValid} onPress={create} />
           </View>
           <Guide />
         </>

@@ -28,6 +28,7 @@ export interface Connection extends ConnectionSettings {
 export interface ConnectionList extends Page<Connection> {
   reads_enabled: boolean;
   proposals_enabled: boolean;
+  imports_included?: boolean;
   pending_count: number;
 }
 
@@ -45,6 +46,7 @@ export function museSetupRequest(openapiUrl: string) {
     'Use the bearer token field in your secure credential store. Never ask for a token in chat.',
     'If you cannot use this API or store the token securely, stop and tell me.',
     'Test it by reporting my running and walking totals this week.',
+    'Include coverage_note when present. Label partial totals as ZenRun-only and unavailable milestones as unknown.',
     'Only propose a run or walk when I ask. Leave unknown start times and categories blank.',
     'Reuse the same Idempotency-Key on retries. For pending requests say “Waiting for your approval in ZenRun.”',
   ].join(' ');

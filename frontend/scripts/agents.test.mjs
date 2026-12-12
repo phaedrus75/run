@@ -57,6 +57,7 @@ test('the copyable Muse request contains a public schema and no login or connect
   const { museSetupRequest } = client([], 'private-login');
   const text = museSetupRequest('https://example.invalid/agent/v1/openapi.json');
   assert.match(text, /https:\/\/example.invalid\/agent\/v1\/openapi.json/);
+  assert.match(text, /coverage_note.*ZenRun-only/);
   assert.match(text, /Waiting for your approval in ZenRun/);
   assert.doesNotMatch(text, /private-login|zr_agent_|\/me\/agents/);
 });

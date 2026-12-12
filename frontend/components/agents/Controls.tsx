@@ -55,12 +55,15 @@ export function ProposalSwitches({ value, disabled, onChange }: {
   );
 }
 
-export function Disclosure() {
+export function Disclosure({ importsIncluded }: { importsIncluded?: boolean }) {
   return (
     <View style={styles.card}>
       <Text style={styles.title}>What an agent can read</Text>
-      <Text style={styles.body}>Weekly run and walk totals, recent activity summaries, active journey progress and unlocked running, walking and journey milestones.</Text>
-      <Text style={styles.body}>These include your private activities and may include imported workouts. Agents cannot read routes, precise times, Health records, notes, photos, Guide chats or other people’s data.</Text>
+      <Text style={styles.body}>You share weekly totals, recent runs and walks (including private ones), active journey progress and available milestones.</Text>
+      <Text style={styles.body}>{importsIncluded === false
+        ? 'Imported workouts stay private. Totals and journey distances may differ from your journal. ZenRun withholds milestones if your journal includes imports.'
+        : 'Summaries may include imported workouts.'}</Text>
+      <Text style={styles.body}>Agents cannot read routes, precise times, raw Health records, Oura sleep or readiness, notes, photos, Guide chats or other people’s data.</Text>
       <Text style={styles.note}>Only you can approve a proposal in ZenRun. The provider may keep past answers after you disconnect.</Text>
     </View>
   );

@@ -133,8 +133,10 @@ router.include_router(tools)
 def connector_description():
     """Separate from the application schema, including in production."""
     return get_openapi(
-        title="ZenRun journal", version="1.0.0", routes=tools.routes,
+        title="ZenRun journal", version="1.1.0", routes=tools.routes,
         servers=[{"url": service_url()}],
-        description="Read your own journal summaries. Proposals require separate permission "
+        description="Read your own journal summaries. Include coverage_note when present. "
+                    "Never present zenrun_only distances as full totals or unavailable milestones as zero. "
+                    "Proposals require separate permission "
                     "and approval in ZenRun. Never request a credential in conversation.",
     )

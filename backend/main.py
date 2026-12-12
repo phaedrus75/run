@@ -6182,7 +6182,7 @@ def get_journey_suggestions(
 # ==========================================
 
 
-def _journey_progress(db: Session, journey: Journey) -> dict:
+def _journey_progress(db: Session, journey: Journey, *, sources: tuple[str, ...] | None = None) -> dict:
     """Sum the contributing run+walk distances for a journey.
 
     Returns the accumulated km, activity count, and number of distinct
@@ -6190,16 +6190,16 @@ def _journey_progress(db: Session, journey: Journey) -> dict:
     when accumulated_km >= target_distance_km, but we leave the status
     transition to the explicit POST /journeys/{id}/complete endpoint.
     """
-    run_rows = (
-        db.query(Run.distance_km, Run.completed_at)
-        .filter(Run.journey_id == journey.id, Run.user_id == journey.user_id)
-        .all()
-    )
-    walk_rows = (
-        db.query(Walk.distance_km, Walk.ended_at)
-        .filter(Walk.journey_id == journey.id, Walk.user_id == journey.user_id)
-        .all()
-    )
+    def contributions(model, finish):
+        query = db.query(model.distance_km, finish).filter(
+            model.journey_id == journey.id, model.user_id == journey.user_id,
+        )
+        if sources is not None:
+            query = query.filter(model.source.in_(sources))
+        return query.all()
+
+    run_rows = contributions(Run, Run.completed_at)
+    walk_rows = contributions(Walk, Walk.ended_at)
     distances = [float(r[0] or 0.0) for r in run_rows] + [float(w[0] or 0.0) for w in walk_rows]
     accumulated_km = sum(distances)
     activity_count = len(distances)

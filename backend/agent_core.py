@@ -16,7 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from database import Base, get_db
-from models import Run, User, Walk
+from models import User
 
 
 def opaque_id():
@@ -108,19 +108,13 @@ def lock_owner(db: Session, user_id: int):
     return owner
 
 
-def reads_enabled(db, user_id):
-    if os.getenv("ZENRUN_AGENT_READS") != "1":
-        return False
-    if os.getenv("ZENRUN_AGENT_IMPORTS_REVIEWED") == "1":
-        return True
-    # Don't quietly change totals or disclose derived milestones when an
-    # imported workout arrives after the runner has connected an agent.
-    for model in (Run, Walk):
-        if db.query(model.id).filter(
-            model.user_id == user_id, model.source.in_(("apple_health", "health_connect")),
-        ).first():
-            return False
-    return True
+def reads_enabled():
+    # Import history affects individual reports, never connection eligibility.
+    return os.getenv("ZENRUN_AGENT_READS") == "1"
+
+
+def imports_reviewed():
+    return os.getenv("ZENRUN_AGENT_IMPORTS_REVIEWED") == "1"
 
 
 def proposals_enabled():
@@ -201,6 +195,7 @@ class AgentContext:
     connection: AgentConnection
     now: datetime
     proposal_id: str | None = None
+    include_imports: bool = False
 
 
 bearer = HTTPBearer(auto_error=False, scheme_name="ZenRunAgent")
@@ -224,10 +219,10 @@ def agent_access(
     now = datetime.utcnow()
     if not connection or connection.revoked_at or connection.expires_at <= now:
         raise invalid
-    ctx = AgentContext(db, connection, now)
+    ctx = AgentContext(db, connection, now, include_imports=imports_reviewed())
     operation = request.scope["route"].operation_id
     try:
-        if not reads_enabled(db, owner_id):
+        if not reads_enabled():
             raise fail(403, "disabled", "Agent access is paused.")
         if request.method == "GET":
             reads = db.query(AgentEvent).filter(

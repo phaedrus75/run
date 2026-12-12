@@ -52,7 +52,7 @@ function discoverWalks() {
 
 export function AppDrawer({ visible, onClose }: Props) {
   const { user, logout, deleteAccount } = useAuth();
-  const { list, visible: agentsVisible, refresh } = useAgents();
+  const { list, refresh } = useAgents();
   const slide = useRef(new Animated.Value(-DRAWER_W)).current;
   const [guideVisible, setGuideVisible] = useState(false);
 
@@ -171,7 +171,7 @@ export function AppDrawer({ visible, onClose }: Props) {
             <Text style={styles.section}>Tools</Text>
             {JOURNAL_V17 ? (
               <>
-                {agentsVisible && row('link-outline', 'Connected agents', () => goHomeScreen('ConnectedAgents'),
+                {row('link-outline', 'Connected agents', () => goHomeScreen('ConnectedAgents'),
                   list?.pending_count ? `${list.pending_count} pending review` : 'Access and permissions')}
                 {row('heart-outline', 'Health connections', () => goHomeScreen('HealthConnections'), 'Apple Health and workout imports')}
                 {row('archive-outline', 'Past records', () => goHomeScreen('PastRecords'), 'Gym, steps and weight', colors.secondaryDark)}

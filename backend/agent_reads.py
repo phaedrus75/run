@@ -20,10 +20,27 @@ from schemas import UTCDateTime
 
 router = APIRouter()
 
+# Explicitly opt sources in, so a new importer doesn't silently become visible.
+ZENRUN_SOURCES = ("live", "manual", "agent")
+
 
 class AgentReport(BaseModel):
     as_of: Annotated[UTCDateTime, WithJsonSchema({"type": "string", "format": "date-time"})]
     time_zone: str
+    coverage: Literal["full_journal", "zenrun_only", "unavailable"]
+    coverage_note: str | None
+
+
+def _report(ctx: AgentContext, zone: ZoneInfo):
+    # Describe the scope, without disclosing whether a particular day had imports.
+    return dict(
+        as_of=ctx.now, time_zone=zone.key,
+        coverage="full_journal" if ctx.include_imports else "zenrun_only",
+        coverage_note=None if ctx.include_imports else (
+            "ZenRun entries only. Imported workouts are excluded. "
+            "Totals and journey progress may differ from the full journal."
+        ),
+    )
 
 
 class ActivityTotals(BaseModel):
@@ -146,6 +163,8 @@ def _activities(ctx: AgentContext, zone: ZoneInfo, first: date, end: date):
             model.user_id == ctx.connection.user_id,
             or_(finish.between(earliest, latest), finish.is_(None) & (model.started_at <= latest)),
         )
+        if not ctx.include_imports:
+            query = query.filter(model.source.in_(ZENRUN_SOURCES))
         for row_id, started, finished, km, seconds in query:
             if finished is None:
                 finished = started + timedelta(seconds=seconds)
@@ -163,7 +182,7 @@ def _page(ctx, rows, first, limit, cursor, identity):
     connection = ctx.connection
 
     def token(row):
-        scope = [connection.user_id, connection.time_zone, first.isoformat(), identity(row)]
+        scope = [connection.user_id, connection.time_zone, ctx.include_imports, first.isoformat(), identity(row)]
         return hmac.new(connection.id.encode(), json.dumps(scope).encode(), "sha256").hexdigest()
 
     start = 0
@@ -182,7 +201,8 @@ def _page(ctx, rows, first, limit, cursor, identity):
 def weekly_summary(request: Request, week_of: Anchor = None, ctx: AgentContext = Depends(agent_access)):
     """Get separate run and walk totals for a Monday–Sunday week, defaulting to this week.
 
-    Workouts, including imports, count on their finish date in the connection's time zone.
+    Count workouts by finish date in the connection's time zone. Include the coverage
+    note in your answer. A zero in a ZenRun-only report is not a zero for all workouts.
     Distances are in kilometres and durations in seconds.
     """
     zone, today = _calendar(ctx, request, ("week_of",), week_of)
@@ -200,7 +220,7 @@ def weekly_summary(request: Request, week_of: Anchor = None, ctx: AgentContext =
         )
 
     return WeeklySummary(
-        as_of=ctx.now, time_zone=zone.key, week_start=first, week_end_exclusive=end,
+        **_report(ctx, zone), week_start=first, week_end_exclusive=end,
         runs=totals("run"), walks=totals("walk"),
     )
 
@@ -210,7 +230,7 @@ def activities(
     request: Request, since: Since = None, limit: Limit = 20, cursor: Cursor = None,
     ctx: AgentContext = Depends(agent_access),
 ):
-    """List completed runs and walks, newest first, including imported workouts.
+    """List completed runs and walks, newest first. Include the coverage note in your answer.
 
     Defaults to seven local dates including today. Each item gives the local finish
     date, kilometres and seconds. Stop when next_cursor is null.
@@ -223,7 +243,7 @@ def activities(
     )
     page, next_cursor = _page(ctx, rows, first, limit, cursor, lambda r: (r.kind, r.row_id))
     return ActivityPage(
-        as_of=ctx.now, time_zone=zone.key, next_cursor=next_cursor,
+        **_report(ctx, zone), next_cursor=next_cursor,
         items=[ActivityItem(kind=r.kind, date=r.local_date, distance_km=round(r.km, 2),
                             duration_seconds=r.seconds) for r in page],
     )
@@ -235,6 +255,7 @@ def active_journey(request: Request, ctx: AgentContext = Depends(agent_access)):
 
     No active journey means journey is null. Day counts UTC calendar days from the
     start, including rest days. An expired journey has is_expired true and day null.
+    For zenrun_only, both distances exclude imports. Refer to ZenRun for the full progress.
     """
     # The app's full response builder reconciles attributions and can write.
     from main import _get_active_journey, _journey_expires_at, _journey_progress
@@ -243,7 +264,8 @@ def active_journey(request: Request, ctx: AgentContext = Depends(agent_access)):
     journey = _get_active_journey(ctx.db, ctx.connection.user_id)
     result = None
     if journey is not None:
-        covered = _journey_progress(ctx.db, journey)["accumulated_km"]
+        sources = None if ctx.include_imports else ZENRUN_SOURCES
+        covered = _journey_progress(ctx.db, journey, sources=sources)["accumulated_km"]
         deadline = _journey_expires_at(journey)
         expired = deadline is not None and ctx.now > deadline
         # Match the app's day brief and deadline, not its distinct activity count.
@@ -253,7 +275,7 @@ def active_journey(request: Request, ctx: AgentContext = Depends(agent_access)):
             covered_km=covered, remaining_km=max(0, round(journey.target_distance_km - covered, 2)),
             day=None if expired else day, max_days=journey.max_days, is_expired=expired,
         )
-    return ActiveJourney(as_of=ctx.now, time_zone=zone.key, journey=result)
+    return ActiveJourney(**_report(ctx, zone), journey=result)
 
 
 # Only public catalogue names from run, walk and journey categories. Never
@@ -276,8 +298,21 @@ def milestones(
 
     Defaults to 30 local dates including today. Items contain a catalogue ID,
     public title and local unlock date. Stop when next_cursor is null.
+    If coverage is unavailable, do not infer that the runner has no milestones.
     """
     zone, today = _calendar(ctx, request, ("since", "limit", "cursor"), since)
+    # Awards store the unlock date but not the contributing activities. Even an
+    # old import outside the requested dates can contribute to a lifetime award.
+    if not ctx.include_imports and any(
+        ctx.db.query(model.id).filter(
+            model.user_id == ctx.connection.user_id,
+            or_(model.source.is_(None), model.source.not_in(ZENRUN_SOURCES)),
+        ).first() is not None for model in (Run, Walk)
+    ):
+        return MilestonePage(
+            as_of=ctx.now, time_zone=zone.key, items=[], next_cursor=None, coverage="unavailable",
+            coverage_note="ZenRun cannot verify which activities earned each milestone. Check milestones in ZenRun.",
+        )
     first = since or today - timedelta(days=29)
     earliest = datetime.combine(first, datetime.min.time()) - timedelta(days=1)
     award = UserAchievement
@@ -289,7 +324,7 @@ def milestones(
     rows = [r for r in query if _local_date(r.unlocked_at, zone) >= first]
     page, next_cursor = _page(ctx, rows, first, limit, cursor, lambda r: ("milestone", r.id))
     return MilestonePage(
-        as_of=ctx.now, time_zone=zone.key, next_cursor=next_cursor,
+        **_report(ctx, zone), next_cursor=next_cursor,
         items=[MilestoneItem(id=r.achievement_id, title=_PUBLIC_TITLES[r.achievement_id],
                              date=_local_date(r.unlocked_at, zone)) for r in page],
     )
