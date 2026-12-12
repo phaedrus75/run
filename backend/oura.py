@@ -119,10 +119,12 @@ class Grant(BaseModel):
     scope: str | None = None
 
 
-def _provider(method, path, form=None):
+def _provider(method, path, form=None, access=None):
     # Use a fixed HTTPS host, no redirects and no request URL logging.
     connection = HTTPSConnection("api.ouraring.com", timeout=8)
     headers = {"User-Agent": "ZenRun/1.7", "Accept": "application/json"}
+    if access:
+        headers["Authorization"] = "Bearer " + access
     if form:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     try:
@@ -174,7 +176,24 @@ def token(body: Annotated[Exchange | Refresh, Body(discriminator="grant_type")],
                   refresh_token=grant.refresh_token.get_secret_value(), expires_in=grant.expires_in)
     if scopes is not None:
         result["scopes"] = sorted(scopes)
+    probe(result["access_token"])
     return result
+
+
+def probe(access):
+    """Temporary diagnostic: the reversed date range returns no health data."""
+    try:
+        status, data = _provider("GET", "/v2/usercollection/daily_readiness?start_date=2000-01-02&end_date=2000-01-01",
+                                 access=access)
+        try:
+            payload = json.loads(data)
+            detail = payload.get("error") or payload.get("title") if isinstance(payload, dict) else None
+        except ValueError:
+            detail = None
+        detail = detail if isinstance(detail, str) and len(detail) <= 60 else "unrecognized"
+        log.warning("Oura token probe: HTTP %s %s", status, detail)
+    except HTTPException:
+        log.warning("Oura token probe: unreachable")
 
 
 @router.post("/me/oura/revoke", dependencies=[Depends(require_auth)])

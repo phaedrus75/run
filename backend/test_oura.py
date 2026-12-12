@@ -88,7 +88,7 @@ class OuraTests(unittest.TestCase):
             self.assertEqual(response.json(), self.grant)
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.transport.assert_called_with("api.ouraring.com", timeout=8)
-            args, kwargs = self.connection.request.call_args
+            args, kwargs = self.connection.request.call_args_list[-2]
             self.assertEqual(args, ("POST", "/oauth/token"))
             self.assertTrue(kwargs["headers"]["User-Agent"])
             form = {k: v[0] for k, v in parse_qs(kwargs["body"]).items()}
