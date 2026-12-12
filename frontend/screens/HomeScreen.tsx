@@ -42,7 +42,7 @@ import { AchievementDetailModal } from '../components/AchievementDetailModal';
 import { MilestoneUnlockSequence } from '../components/MilestoneUnlockSequence';
 import { AppHeader } from '../components/AppHeader';
 import { WeeklyReflection } from '../components/WeeklyReflection';
-import { StepsWeek } from '../components/JournalHealth';
+import { OuraToday, StepsWeek } from '../components/JournalHealth';
 import { CoachTodayCard } from '../components/CoachTodayCard';
 import { CoachChatSheet } from '../components/CoachChatSheet';
 import { StartCoachRunModal } from '../components/StartCoachRunModal';
@@ -488,6 +488,7 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
           kmThisWeek={stats?.km_this_week || 0}
         />
         <StepsWeek refresh={healthRefresh} />
+        <OuraToday refresh={healthRefresh} />
 
         {/* Seasonal Markers */}
         {seasonalMarkers.length > 0 && (

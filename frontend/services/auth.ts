@@ -6,7 +6,10 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import { API_BASE_URL } from './config';
+import { journalPreferenceKey } from './journalHealth';
+import { clearOura } from './ouraStorage';
 
 // Storage keys
 const TOKEN_KEY = '@zenrun_token';
@@ -121,6 +124,23 @@ export async function login(email: string, password: string): Promise<AuthRespon
 }
 
 export async function logout(): Promise<void> {
+  if (Platform.OS === 'ios') {
+    const user = await getStoredUser();
+    if (user) {
+      // Never keep the Oura grant active across a ZenRun login change.
+      const key = journalPreferenceKey(user.id);
+      await clearOura(user.id).catch(() => {});
+      try {
+        const choices = JSON.parse(await AsyncStorage.getItem(key) || '{}');
+        if (choices?.ouraScores) {
+          delete choices.ouraScores;
+          await AsyncStorage.setItem(key, JSON.stringify(choices));
+        }
+      } catch {
+        // Local preference failures must not block sign-out.
+      }
+    }
+  }
   await removeToken();
   await removeStoredUser();
 }
@@ -173,8 +193,7 @@ export async function deleteAccount(): Promise<void> {
     throw new Error(error.detail || 'Failed to delete account');
   }
 
-  await removeToken();
-  await removeStoredUser();
+  await logout();
 }
 
 export async function getCurrentUser(): Promise<User | null> {

@@ -28,6 +28,7 @@ function iosReaders(healthKit) {
     './journalHealth': { sleepSummary, stepSummary, strengthSummary, weightSummary },
     './walkLocationTracker': {},
     './workoutMetrics': {},
+    './agentImport': {},
     './api': new Proxy({}, { get() { assert.fail('A journal read accessed the API'); } }),
   };
   compileFunction(outputText, ['require', 'exports'])(name => {

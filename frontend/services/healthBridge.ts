@@ -8,10 +8,12 @@ import * as appleHealth from './appleHealth.ios';
 import { ANDROID_HEALTH_CONNECT_ENABLED } from '../constants/androidPhase1';
 import { JOURNAL_V17 } from '../constants/journal';
 import type { JournalReaders } from './journalHealth';
+import { ouraReader } from './oura';
 
-// Select a single provider per display. A direct connector can supply just
-// one reader here without touching workout imports or the journal screens.
-export const journalReaders: JournalReaders = JOURNAL_V17 ? appleHealth.appleJournalReaders : {};
+// Oura scores and HealthKit sleep duration are separate metrics.
+export function journalReaders(account: number): JournalReaders {
+  return JOURNAL_V17 ? { ...appleHealth.appleJournalReaders, ouraScores: ouraReader(account) } : {};
+}
 
 export type {
   HealthActivityType,

@@ -1,21 +1,24 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { journalReaders } from '../services/healthBridge';
+import { OuraError } from '../services/oura';
 import {
   journalPreferenceKey, journalWindow, selectedReader,
-  type JournalChoices, type Metric, type Reading,
+  type JournalChoices, type JournalReaders, type Metric, type Reading,
 } from '../services/journalHealth';
 
 type Settings = {
+  account: number;
+  readers: JournalReaders;
   choices: JournalChoices;
   day: number;
   active: boolean;
   ready: boolean;
   error: boolean;
   pending?: Metric;
-  toggle: (metric: Metric, enabled: boolean) => Promise<void>;
+  toggle: (metric: Metric, enabled: boolean) => Promise<boolean>;
   reload: () => void;
 };
 
@@ -51,6 +54,7 @@ export function JournalHealthProvider({ account, children }: {
   children: React.ReactNode;
 }) {
   const key = journalPreferenceKey(account);
+  const readers = useMemo(() => journalReaders(account), [account]);
   const calendar = useJournalDay();
   const [choices, setChoices] = useState<JournalChoices>({});
   const saving = useRef(false);
@@ -72,19 +76,28 @@ export function JournalHealthProvider({ account, children }: {
   }, [key, attempt]);
 
   async function toggle(metric: Metric, enabled: boolean) {
-    const reader = journalReaders[metric];
-    if (!ready || saving.current || !reader) return;
+    const reader = readers[metric];
+    if (!ready || saving.current || !reader) return false;
     saving.current = true;
     setPending(metric);
     try {
       if (enabled && (!reader.available() || !await reader.requestAccess())) {
+        if (reader.disconnect) return false; // Cancelled in the provider's consent screen.
         throw new Error('Unable to request access');
       }
       const next = { ...choices };
       if (enabled) next[metric] = reader.providerId;
       else delete next[metric];
-      await AsyncStorage.setItem(key, JSON.stringify(next));
+      // Keep the disconnect control reachable if Keychain deletion fails.
+      const revoked = !enabled && reader.disconnect ? await reader.disconnect() : true;
+      try {
+        await AsyncStorage.setItem(key, JSON.stringify(next));
+      } catch (error) {
+        if (enabled && reader.disconnect) await reader.disconnect();
+        throw error;
+      }
       setChoices(next);
+      return revoked;
     } finally {
       saving.current = false;
       setPending(undefined);
@@ -93,7 +106,7 @@ export function JournalHealthProvider({ account, children }: {
 
   return (
     <JournalHealth.Provider value={{
-      ...calendar, choices, ready, error, pending, toggle, reload: () => setAttempt(n => n + 1),
+      ...calendar, account, readers, choices, ready, error, pending, toggle, reload: () => setAttempt(n => n + 1),
     }}>
       {children}
     </JournalHealth.Provider>
@@ -103,6 +116,7 @@ export function JournalHealthProvider({ account, children }: {
 type Result<K extends Metric> = {
   reading?: Reading<K> | null;
   failed?: boolean;
+  reason?: OuraError['reason'];
   loading?: boolean;
 };
 
@@ -111,7 +125,8 @@ export function useJournalReading<K extends Metric>(
   metric: K, anchorMs?: number, refresh = 0,
 ): Result<K> {
   const settings = useJournalSettings();
-  const reader = settings?.active ? selectedReader(journalReaders, settings.choices, metric) : undefined;
+  const reader = settings?.active && settings.pending !== metric
+    ? selectedReader(settings.readers, settings.choices, metric) : undefined;
   const day = settings?.day;
   const [result, setResult] = useState<Result<K> & { anchor?: number; day?: number }>({});
 
@@ -124,8 +139,9 @@ export function useJournalReading<K extends Metric>(
         const window = journalWindow(metric, new Date(anchorMs ?? Date.now()));
         const reading = reader.available() ? await reader.read(window) : null;
         if (current) setResult({ day, anchor: anchorMs, reading });
-      } catch {
-        if (current) setResult({ day, anchor: anchorMs, failed: true });
+      } catch (error) {
+        if (current) setResult({ day, anchor: anchorMs, failed: true,
+          reason: error instanceof OuraError ? error.reason : undefined });
       }
     };
     void read();

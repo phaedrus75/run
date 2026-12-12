@@ -129,6 +129,7 @@ import llm
 import agent_api
 import agent_core
 import agent_management
+import oura
 from agent_activity import matching_agent_activity
 
 limiter = Limiter(key_func=_get_real_client_ip)
@@ -184,6 +185,7 @@ app = FastAPI(
 app.state.limiter = limiter
 app.include_router(agent_api.router)
 app.include_router(agent_management.router)
+app.include_router(oura.router)
 
 
 @app.exception_handler(agent_core.AgentError)
@@ -202,6 +204,9 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith("/me/oura/"):
+        return JSONResponse(status_code=422, headers=oura.PRIVATE,
+                            content={"detail": "Invalid Oura request."})
     if request.url.path.startswith(("/agent/v1/", "/me/agents")):
         return JSONResponse(
             status_code=422, headers={"Cache-Control": "no-store"},

@@ -2,6 +2,7 @@
 export type HealthWindow = { startDate: Date; endDate: Date };
 export type StepDay = { date: Date; steps: number | null; today: boolean };
 export type JournalValues = {
+  ouraScores: { readiness: number | null; sleep: number | null; activity: number | null };
   steps: StepDay[];
   sleep: number; // minutes asleep
   strength: number; // completed sessions
@@ -20,6 +21,7 @@ export type JournalReader<K extends Metric> = {
   providerName: string;
   available: () => boolean;
   requestAccess: () => Promise<boolean>;
+  disconnect?: () => Promise<boolean>;
   read: (window: HealthWindow) => Promise<Reading<K> | null>;
 };
 
@@ -48,6 +50,11 @@ export function journalWeekStart(anchor: Date): Date {
 
 export function journalWindow(metric: Metric, anchor: Date): HealthWindow {
   const endDate = new Date(anchor);
+  if (metric === 'ouraScores') {
+    const startDate = new Date(anchor);
+    startDate.setHours(0, 0, 0, 0);
+    return { startDate, endDate };
+  }
   if (metric !== 'sleep') return { startDate: journalWeekStart(anchor), endDate };
   const startDate = new Date(anchor);
   startDate.setDate(startDate.getDate() - 1);

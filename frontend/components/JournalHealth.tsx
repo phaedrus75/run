@@ -3,6 +3,29 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useJournalReading } from '../contexts/JournalHealthContext';
 import { colors, radius, shadows, spacing, typography } from '../theme/colors';
 
+export function OuraToday({ refresh }: { refresh: number }) {
+  const scores = useJournalReading('ouraScores', undefined, refresh).reading?.value;
+  if (!scores) return null;
+  const items = [
+    ['Readiness', scores.readiness],
+    ['Sleep', scores.sleep],
+    ['Activity', scores.activity],
+  ] as const;
+  return (
+    <View style={[styles.card, shadows.small]}>
+      <Text accessibilityRole="header" style={styles.heading}>Oura · Today</Text>
+      <View style={styles.scores}>
+        {items.map(([label, value]) => value != null && (
+          <View key={label} accessible accessibilityLabel={`${label}, ${value} out of 100`}>
+            <Text style={styles.caption}>{label}</Text>
+            <Text style={styles.score}>{value}<Text style={styles.caption}> / 100</Text></Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export function StepsWeek({ refresh }: { refresh: number }) {
   const days = useJournalReading('steps', undefined, refresh).reading?.value;
   if (!days) return null;
@@ -66,6 +89,8 @@ const styles = StyleSheet.create({
     padding: spacing.md, marginBottom: spacing.md,
   },
   heading: { color: colors.text, fontSize: typography.sizes.md, fontWeight: '600' },
+  scores: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm, marginTop: spacing.sm },
+  score: { color: colors.text, fontSize: typography.sizes.xl, fontWeight: '600', fontVariant: ['tabular-nums'] },
   caption: { color: colors.textSecondary, fontSize: typography.sizes.xs, marginTop: spacing.xs },
   chart: { flexDirection: 'row', marginTop: spacing.sm },
   day: { flex: 1, alignItems: 'center' },

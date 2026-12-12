@@ -9,7 +9,7 @@ export default function PrivacyPage() {
   return (
     <div className="max-w-3xl mx-auto px-6 py-20 md:py-28">
       <h1 className="text-4xl font-extrabold text-gray-900 mb-2">Privacy Policy</h1>
-      <p className="text-sm text-gray-400 mb-12">Last updated: May 6, 2026</p>
+      <p className="text-sm text-gray-400 mb-12">Last updated: December 12, 2026</p>
 
       <div className="prose prose-gray max-w-none space-y-8 text-[15px] leading-relaxed text-gray-600">
         <section>
@@ -23,10 +23,48 @@ export default function PrivacyPage() {
             settings if you use those features.
           </p>
           <p>
-            We do <strong>not</strong> track your location in the background.
-            We do <strong>not</strong> follow you around the web. Health data
-            is read from Apple Health only when you grant access, and only
-            for the run or walk you&apos;re recording.
+            When you record an outdoor activity with GPS, ZenRun can continue
+            recording your route while your screen is locked or you use another app.
+            We do not follow you around the web.
+          </p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-xl font-bold text-gray-900">Health connections</h2>
+          <p>
+            <strong>Apple Health.</strong> You choose which summaries to show on
+            your iPhone: steps, sleep duration before a run, strength sessions
+            and weight changes. These summaries stay on the device. You can turn
+            each display off in Health connections and change read permissions
+            in Apple Health. If you separately choose to import a run or walk,
+            ZenRun saves that workout to your account, including available route
+            and fitness data such as heart rate.
+          </p>
+          <p>
+            <strong>Oura.</strong> If you connect your Oura account, ZenRun requests
+            permission to read daily summaries. This permission covers more data
+            than ZenRun uses. Your iPhone requests the date and your Readiness,
+            Sleep and Activity scores directly from Oura to show on Home. ZenRun
+            keeps the scores in memory and does not send them to our servers,
+            the Guide, connected AI services or other runners.
+          </p>
+          <p>
+            You sign in with Oura. Our server exchanges the authorization code,
+            renews access and handles requests to revoke it. ZenRun stores the
+            access and refresh tokens in the Keychain on that iPhone, not in
+            our database. Oura handles your information under its{' '}
+            <a href="https://ouraring.com/privacy-policy" className="text-coral hover:underline">
+              privacy policy
+            </a>.
+          </p>
+          <p>
+            To stop updates, choose Health connections → Disconnect Oura. ZenRun
+            removes the tokens from the iPhone and asks Oura to revoke access.
+            If the request fails, remove ZenRun from your connected apps in Oura.
+            Signing out of ZenRun or deleting your account clears local access on
+            that iPhone. You can also revoke permission directly in Oura at any time.
+            Disconnecting does not delete your records in Oura or change your
+            Apple Health settings.
           </p>
         </section>
 
@@ -82,6 +120,7 @@ export default function PrivacyPage() {
           <ul className="list-disc pl-6 space-y-1">
             <li><strong>Railway</strong> — backend hosting and database</li>
             <li><strong>Expo / EAS</strong> — app building and distribution</li>
+            <li><strong>Oura</strong> — optional daily scores when you connect your account</li>
           </ul>
           <p>Each service has its own privacy policy governing their handling of data.</p>
         </section>
