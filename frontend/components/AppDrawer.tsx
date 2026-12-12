@@ -173,7 +173,7 @@ export function AppDrawer({ visible, onClose }: Props) {
               <>
                 {row('link-outline', 'Connected agents', () => goHomeScreen('ConnectedAgents'),
                   list?.pending_count ? `${list.pending_count} pending review` : 'Access and permissions')}
-                {row('heart-outline', 'Health connections', () => goHomeScreen('HealthConnections'), 'Apple Health and workout imports')}
+                {row('heart-outline', 'Health Center', () => goHomeScreen('HealthCenter'), 'Oura, Apple Health and Apple Watch')}
                 {row('archive-outline', 'Past records', () => goHomeScreen('PastRecords'), 'Gym, steps and weight', colors.secondaryDark)}
               </>
             ) : (

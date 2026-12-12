@@ -59,6 +59,7 @@ import { JourneyPreviewScreen } from './screens/JourneyPreviewScreen';
 import { JourneyRouteScreen } from './screens/JourneyRouteScreen';
 import { AppleHealthImportScreen } from './screens/AppleHealthImportScreen';
 import { HealthConnectionsScreen } from './screens/HealthConnectionsScreen';
+import { HealthCenterScreen } from './screens/HealthCenterScreen';
 import { ConnectedAgentsScreen } from './screens/ConnectedAgentsScreen';
 import { AgentSetupScreen } from './screens/AgentSetupScreen';
 import { PastRecordsScreen } from './screens/PastRecordsScreen';
@@ -84,6 +85,7 @@ function HomeStack() {
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: false }} />
       {JOURNAL_V17 ? (
         <>
+          <Stack.Screen name="HealthCenter" component={HealthCenterScreen} options={{ title: 'Health Center' }} />
           <Stack.Screen name="HealthConnections" component={HealthConnectionsScreen} options={{ title: 'Health connections' }} />
           <Stack.Screen name="ConnectedAgents" component={ConnectedAgentsScreen} options={{ title: 'Connected agents' }} />
           <Stack.Screen name="AgentSetup" component={AgentSetupScreen} options={{ title: 'Connect an agent' }} />

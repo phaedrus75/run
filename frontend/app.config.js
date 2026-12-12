@@ -31,6 +31,10 @@ module.exports = () => {
 
   const expo = {
     ...appJson.expo,
+    // iOS receives updates only for its exact version and build number.
+    ...(!isAndroidBuild && {
+      updates: { url: `https://u.expo.dev/${appJson.expo.extra.eas.projectId}` },
+    }),
     plugins: filterPlugins(appJson.expo.plugins ?? []),
     ...(autolinkExclude.length > 0
       ? {

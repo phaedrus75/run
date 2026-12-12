@@ -4,7 +4,7 @@ import test from 'node:test';
 import { compileFunction } from 'node:vm';
 import ts from 'typescript';
 import {
-  journalPreferenceKey, journalWindow, runStart, selectedReader,
+  journalPreferenceKey, journalWindow, latestHeartReading, reviewAnchor, runStart, selectedReader,
   sleepSummary, stepSummary, strengthSummary, weightSummary,
 } from '../services/journalHealth.ts';
 
@@ -25,7 +25,7 @@ function iosReaders(healthKit) {
   const modules = {
     'react-native': { Platform: { OS: 'ios' } },
     '@kingstinct/react-native-healthkit': healthKit,
-    './journalHealth': { sleepSummary, stepSummary, strengthSummary, weightSummary },
+    './journalHealth': { latestHeartReading, sleepSummary, stepSummary, strengthSummary, weightSummary },
     './walkLocationTracker': {},
     './workoutMetrics': {},
     './agentImport': {},
@@ -53,7 +53,7 @@ test('iOS asks for one read permission per switch and never asks again while ref
     queryCategorySamples: async () => [
       { value: sleep.inBed, startDate: date('11T22:00'), endDate },
       { value: sleep.awake, startDate: date('12T00:00'), endDate: startDate },
-      { value: sleep.asleepREM, startDate, endDate, device: { name: watch } },
+      { value: sleep.asleepREM, startDate, endDate, sourceRevision: { productType: 'Watch7,1' } },
       { value: sleep.asleepUnspecified, startDate, endDate, device: { name: oura } },
     ],
     queryStatisticsCollectionForQuantity: async (id, stats, anchor, interval, options) => {
@@ -61,8 +61,8 @@ test('iOS asks for one read permission per switch and never asks again while ref
       assert.deepEqual(stats, ['cumulativeSum']);
       assert.equal(anchor, week.startDate);
       assert.deepEqual(interval, { day: 1 });
-      assert.equal(options.filter.date, week);
-      return [{ startDate: anchor, sumQuantity: { quantity: 3141 }, sources: [{}, {}] }];
+      assert.deepEqual(options.filter.date, { ...week, strictEndDate: true });
+      return [{ startDate: anchor, sumQuantity: { quantity: 3141 }, sources: [{ name: watch }, { name: 'iPhone' }] }];
     },
     queryWorkoutSamples: async () => Object.values(workouts).map(workoutActivityType => ({
       startDate, endDate, uuid: String(workoutActivityType), workoutActivityType,
@@ -85,10 +85,63 @@ test('iOS asks for one read permission per switch and never asks again while ref
   const night = journalWindow('sleep', date('12T07:00'));
   assert.equal((await readers.sleep.read(night)).value, 300);
   assert.equal((await readers.sleep.read(night)).source, 'Multiple sources');
+  assert.deepEqual((await readers.sleep.read(night)).sources, [watch, oura]);
   assert.equal((await readers.steps.read(week)).value[0].steps, 3141);
+  assert.equal((await readers.steps.read(week)).value[0].source, 'Apple Watch, iPhone');
   assert.equal((await readers.strength.read(week)).value, 2);
   assert.equal((await readers.weight.read(week)).value, -0.5);
   assert.equal(requests.length, 4);
+});
+
+test('resting pulse and HRV request separate read-only scopes and keep only the last completed sample', async () => {
+  const requests = [];
+  const queries = [];
+  const morning = date('12T07:30');
+  const readers = iosReaders({
+    WorkoutActivityType: { running: 37 },
+    requestAuthorization: async options => { requests.push(options); return true; },
+    queryQuantitySamples: async (id, options) => {
+      queries.push([id, options.unit]);
+      assert.equal(+options.filter.date.endDate, +morning);
+      assert.equal(+options.filter.date.startDate, +date('12T00:00'));
+      const sample = (startDate, endDate, quantity) => ({ startDate, endDate, quantity, device: { name: watch } });
+      return [
+        sample(date('11T22:00'), date('11T22:01'), 88),
+        sample(date('12T07:25'), date('12T07:26'), 58.8),
+        sample(date('12T07:00'), date('12T07:01'), 70),
+        sample(date('12T07:27'), date('12T07:28'), NaN),
+        sample(date('12T07:29'), date('12T07:31'), 120),
+      ];
+    },
+  });
+  for (const [metric, identifier, unit] of [
+    ['restingHeartRate', 'HKQuantityTypeIdentifierRestingHeartRate', 'count/min'],
+    ['hrv', 'HKQuantityTypeIdentifierHeartRateVariabilitySDNN', 'ms'],
+  ]) {
+    assert.equal(selectedReader(readers, { sleep: 'apple_health' }, metric), undefined);
+    await readers[metric].requestAccess();
+    assert.deepEqual(requests.at(-1), { toRead: [identifier], toShare: [] });
+    const result = await readers[metric].read(journalWindow(metric, morning));
+    assert.deepEqual(queries.at(-1), [identifier, unit]);
+    assert.equal(result.value, 59);
+    assert.equal(result.source, watch);
+    assert.equal(+result.latest, +date('12T07:26'));
+  }
+  assert.equal(requests.length, 2);
+  assert.equal(latestHeartReading(journalWindow('hrv', morning), []), null);
+});
+
+test('review uses the chosen local day across daylight saving and refreshes today at the current time', () => {
+  const today = +new Date('2026-03-30T00:00:00');
+  const sunday = +new Date('2026-03-29T00:00:00');
+  const end = reviewAnchor(sunday, today);
+  assert.equal(end, today - 1);
+  assert.equal(reviewAnchor(today, today), undefined);
+  assert.equal(reviewAnchor(today + 86400000, today), undefined);
+  assert.equal(+journalWindow('ouraScores', new Date(end)).startDate, sunday);
+  assert.equal(+journalWindow('restingHeartRate', new Date(end)).startDate, sunday);
+  assert.equal(journalWindow('sleep', new Date(end)).endDate.getHours(), 12);
+  assert.equal(journalWindow('steps', new Date(end)).startDate.getDay(), 1);
 });
 
 test('consent is scoped to an account, metric and provider; no automatic fallback', () => {
@@ -112,6 +165,8 @@ test('run sleep uses recording time, or timed finish minus duration, never a dat
   assert.equal(runStart({ ...run, started_at: '2026-12-12T06:50:00Z' }), +date('12T06:50'));
   assert.equal(runStart({ ...run, completed_at: '2026-12-12' }), null);
   assert.equal(runStart({ ...run, source: 'manual' }), null);
+  assert.equal(runStart({ ended_at: '2026-12-12T00:15:00Z', duration_seconds: 1800 }), +date('11T23:45'));
+  assert.equal(runStart({ ended_at: null, started_at: null, duration_seconds: 3600 }), null);
 });
 
 test('Watch stages and overlapping Oura sleep count once and stop at run start', () => {
@@ -124,6 +179,7 @@ test('Watch stages and overlapping Oura sleep count once and stop at run start',
   const normal = sleepSummary(journalWindow('sleep', date('12T16:00')), nights);
   assert.equal(normal.value, 480);
   assert.equal(normal.source, 'Multiple sources');
+  assert.deepEqual(new Set(normal.sources), new Set([watch, oura]));
   assert.equal(normal.latest.getTime(), +date('12T06:00'));
   const early = journalWindow('sleep', date('12T05:00'));
   assert.equal(sleepSummary(early, nights).value, 420);
@@ -157,6 +213,8 @@ test('daily Health totals retain real zeroes, missing days and a partial today',
   const result = stepSummary(week, totals);
   assert.deepEqual(result.value.map(d => d.steps), [0, null, null, null, null, 1234, null]);
   assert.equal(result.value[5].today, true);
+  assert.equal(result.value[5].source, oura);
+  assert.equal(result.value[0].source, watch);
   assert.equal(result.source, 'Multiple sources');
 });
 

@@ -1,7 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect } from '@react-navigation/native';
+import { useIsFocused } from '@react-navigation/native';
 import { journalReaders } from '../services/healthBridge';
 import { OuraError } from '../services/oura';
 import {
@@ -122,15 +122,18 @@ type Result<K extends Metric> = {
 
 /** Read only while this surface is visible. Never log or persist results. */
 export function useJournalReading<K extends Metric>(
-  metric: K, anchorMs?: number, refresh = 0,
+  metric: K, anchorMs?: number, refresh = 0, surface: 'screen' | 'startSheet' = 'screen',
 ): Result<K> {
   const settings = useJournalSettings();
-  const reader = settings?.active && settings.pending !== metric
+  // The + button belongs to a placeholder tab that never receives focus.
+  // Its reading component is mounted only while the start sheet is visible.
+  const focused = useIsFocused();
+  const reader = (focused || surface === 'startSheet') && settings?.active && settings.pending !== metric
     ? selectedReader(settings.readers, settings.choices, metric) : undefined;
   const day = settings?.day;
   const [result, setResult] = useState<Result<K> & { anchor?: number; day?: number }>({});
 
-  useFocusEffect(useCallback(() => {
+  useEffect(() => {
     if (!reader) return;
     let current = true;
     const read = async () => {
@@ -146,7 +149,8 @@ export function useJournalReading<K extends Metric>(
     };
     void read();
     return () => { current = false; setResult({}); };
-  }, [metric, reader, anchorMs, refresh, day]));
+  }, [metric, reader, anchorMs, refresh, day]);
 
-  return reader && result.day === day && result.anchor === anchorMs ? result : {};
+  if (!reader) return {};
+  return result.day === day && result.anchor === anchorMs ? result : { loading: true };
 }

@@ -33,9 +33,11 @@ export default function PrivacyPage() {
           <h2 className="text-xl font-bold text-gray-900">Health connections</h2>
           <p>
             <strong>Apple Health.</strong> You choose which summaries to show on
-            your iPhone: steps, sleep duration before a run, strength sessions
-            and weight changes. These summaries stay on the device. You can turn
-            each display off in Health connections and change read permissions
+            your iPhone: steps, sleep duration, resting heart rate, heart rate
+            variability, strength sessions and weight changes. ZenRun shows these
+            in Health Center and uses selected readings to give context to runs
+            and walks. These summaries stay on the device. You can turn
+            each display off in Health Center → Health connections and change read permissions
             in Apple Health. If you separately choose to import a run or walk,
             ZenRun saves that workout to your account, including available route
             and fitness data such as heart rate.
@@ -44,7 +46,8 @@ export default function PrivacyPage() {
             <strong>Oura.</strong> If you connect your Oura account, ZenRun requests
             permission to read daily summaries. This permission covers more data
             than ZenRun uses. Your iPhone requests the date and your Readiness,
-            Sleep and Activity scores directly from Oura to show on Home. ZenRun
+            Sleep and Activity scores directly from Oura for today, the date you
+            review in Health Center or the date of a run or walk you open. ZenRun
             keeps the scores in memory and does not send them to our servers,
             the Guide, connected AI services or other runners.
           </p>
@@ -58,7 +61,7 @@ export default function PrivacyPage() {
             </a>.
           </p>
           <p>
-            To stop updates, choose Health connections → Disconnect Oura. ZenRun
+            To stop updates, choose Health Center → Health connections → Disconnect Oura. ZenRun
             removes the tokens from the iPhone and asks Oura to revoke access.
             If the request fails, remove ZenRun from your connected apps in Oura.
             Signing out of ZenRun or deleting your account clears local access on

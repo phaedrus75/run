@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import { useJournalReading, useJournalSettings } from '../contexts/JournalHealthContext';
 import { ouraConfig, OuraError } from '../services/oura';
 import type { Metric } from '../services/journalHealth';
 import { colors, radius, spacing, typography } from '../theme/colors';
 
 const displays: { metric: Metric; title: string; detail: string }[] = [
-  { metric: 'steps', title: 'Steps', detail: 'See daily totals on Home, including runs and walks.' },
-  { metric: 'sleep', title: 'Sleep', detail: 'See how long you slept before each run in its details.' },
+  { metric: 'steps', title: 'Steps', detail: 'See daily totals and steps taken before a run or walk.' },
+  { metric: 'sleep', title: 'Sleep', detail: 'See sleep duration before each run and walk.' },
+  { metric: 'restingHeartRate', title: 'Resting heart rate', detail: 'See the latest resting pulse that day and before each run or walk.' },
+  { metric: 'hrv', title: 'Heart rate variability', detail: 'See the latest HRV measurement (SDNN) in milliseconds, including readings from Apple Watch.' },
   { metric: 'strength', title: 'Strength', detail: 'Count strength workouts in your weekly reflection.' },
   { metric: 'weight', title: 'Weight trend', detail: 'Compare two or more days in your weekly reflection.' },
 ];
@@ -30,7 +33,8 @@ function DisplayRow({ metric, title, detail }: typeof displays[number]) {
         reading.latest.toLocaleDateString(),
         reading.value == null && metric === 'weight' && 'A second day is needed for a trend',
       ].filter(Boolean).join(' · ')
-    : `No data available ${metric === 'sleep' ? 'for last night' : 'this week'}`;
+    : `No data available ${metric === 'sleep' ? 'for last night'
+      : metric === 'restingHeartRate' || metric === 'hrv' ? 'today' : 'this week'}`;
   return (
     <View style={styles.row}>
       <View style={styles.heading}>
@@ -64,21 +68,28 @@ function OuraConnection() {
   const account = settings?.account;
   const enabled = settings?.choices.ouraScores === 'oura';
   const [refresh, setRefresh] = useState(0);
-  const [available, setAvailable] = useState(false);
+  const focused = useIsFocused();
+  const [availability, setAvailability] = useState<'checking' | 'ready' | 'paused' | 'failed'>('checking');
   const { reading, loading, failed, reason } = useJournalReading('ouraScores', undefined, refresh);
 
   useEffect(() => {
-    if (!account || enabled || !settings?.active) return;
+    if (!account || enabled || !settings?.active || !settings.ready || !focused) return;
     let current = true;
+    setAvailability('checking');
     ouraConfig(account).then(() => {
-      if (current) setAvailable(true);
-    }).catch(() => { if (current) setAvailable(false); });
+      if (current) setAvailability('ready');
+    }).catch(error => {
+      if (current) setAvailability(error instanceof OuraError && error.reason === 'paused' ? 'paused' : 'failed');
+    });
     return () => { current = false; };
-  }, [account, enabled, settings?.active]);
+  }, [account, enabled, settings?.active, settings?.ready, focused, refresh]);
 
-  if (!settings || (!available && !enabled)) return null;
+  if (!settings) return null;
   const busy = !settings.ready || !!settings.pending;
   const status = settings.pending === 'ouraScores' ? 'Updating connection…'
+    : !enabled && availability === 'checking' ? 'Checking Oura availability…'
+    : !enabled && availability === 'paused' ? 'Oura connections are paused.'
+    : !enabled && availability === 'failed' ? 'Could not check Oura availability.'
     : !enabled ? 'Not connected'
     : loading ? 'Checking today’s scores…'
     : reason === 'paused' ? 'Oura connections are paused.'
@@ -108,24 +119,25 @@ function OuraConnection() {
     <View style={styles.card}>
       <View style={styles.row}>
         <Text accessibilityRole="header" style={styles.importTitle}>Oura</Text>
-        <Text style={styles.body}>Show today’s Readiness, Sleep and Activity scores on Home. Oura’s daily permission covers all three. Sleep duration, steps and workout imports still come from Apple Health.</Text>
+        <Text style={styles.body}>Show daily Readiness, Sleep and Activity scores on Home, in Health Center and alongside runs and walks for that date. Sleep duration, steps and workout imports still come from Apple Health.</Text>
         <Text style={styles.body}>ZenRun’s server handles sign-in and renewal. This iPhone reads scores directly from Oura. Disconnect here at any time or revoke access in Oura. Signing out of ZenRun removes the connection from this iPhone.</Text>
         <Text style={styles.source} accessibilityLiveRegion="polite">{status}</Text>
       </View>
       <View style={styles.actions}>
-        {(!enabled || reason === 'reconnect' || reason === 'permission') && (
+        {((!enabled && availability === 'ready') || reason === 'reconnect' || reason === 'permission') && (
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void change(true)}>
             <Text style={styles.link}>{enabled ? 'Reconnect Oura' : 'Connect Oura'}</Text>
           </Pressable>
         )}
-        {enabled && !loading && !reading && reason !== 'reconnect' && (
+        {((!enabled && (availability === 'paused' || availability === 'failed')) ||
+          (enabled && !loading && !reading && reason !== 'reconnect')) && (
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => setRefresh(n => n + 1)}>
             <Text style={styles.link}>Retry</Text>
           </Pressable>
         )}
         {enabled && (
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => Alert.alert(
-            'Disconnect Oura?', 'Remove the scores from Home and stop Oura updates. Apple Health won’t change.',
+            'Disconnect Oura?', 'Remove Oura scores from ZenRun and stop updates. Apple Health won’t change.',
             [{ text: 'Cancel', style: 'cancel' },
              { text: 'Disconnect', style: 'destructive', onPress: () => void change(false) }],
           )}>
@@ -144,6 +156,7 @@ export function HealthConnectionsScreen({ navigation }: { navigation: { navigate
       <Text style={styles.intro}>
         Choose what appears in your journal. These summaries stay on this iPhone. ZenRun does not send them to the Guide or share them with other runners.
       </Text>
+      {!settings?.error && <OuraConnection />}
       {settings?.error ? (
         <Pressable style={styles.card} accessibilityRole="button" onPress={settings.reload}>
           <Text style={styles.body}>Could not load your choices. No summaries are active.</Text>
@@ -151,13 +164,13 @@ export function HealthConnectionsScreen({ navigation }: { navigation: { navigate
         </Pressable>
       ) : (
         <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.importTitle}>Apple Health</Text>
           {displays.map(item => <DisplayRow key={item.metric} {...item} />)}
         </View>
       )}
       <Text style={styles.body}>
         Apple Health can include data from your Watch, Oura and other apps. Missing data? In Health, tap your profile, then Apps and ZenRun to review access. Turning off a display here leaves those permissions unchanged.
       </Text>
-      {!settings?.error && <OuraConnection />}
       <Pressable
         style={[styles.card, styles.heading]}
         accessibilityRole="button"

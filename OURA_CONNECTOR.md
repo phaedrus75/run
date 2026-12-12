@@ -1,6 +1,6 @@
 # Test the Oura connector on iPhone
 
-ZenRun shows today’s Oura Readiness, Sleep and Activity scores on Home. The connector is optional and starts off. Apple Health still supplies sleep duration before a run, steps, strength sessions, weight trends and workout imports. Connecting or disconnecting Oura does not change those settings.
+ZenRun shows today’s Oura Readiness, Sleep and Activity scores on Home. Health Center and private activity details show the scores for the date you review. The connector is optional and starts off. Apple Health supplies sleep duration, steps, resting heart rate, heart rate variability, strength sessions, weight trends and workout imports. Connecting or disconnecting Oura does not change those settings.
 
 ## Configure the service
 
@@ -16,9 +16,9 @@ ZenRun shows today’s Oura Readiness, Sleep and Activity scores on Home. The co
 
 ## Check the connection
 
-1. Sync the ring in Oura. In ZenRun, open **Drawer → Health connections → Connect Oura**. Cancel once and check that Home shows no scores. Try again and allow daily summaries.
-2. Compare today’s scores on Home with Oura. Pull to refresh after syncing. A missing score stays blank. If all three are missing, the card disappears and Health connections offers a retry. ZenRun never substitutes yesterday’s scores.
-3. Verify that Apple Health still controls the step count, sleep minutes and workout picker. Check that no additional workouts appear.
+1. Sync the ring in Oura. In ZenRun, open **Drawer → Health Center → Health connections → Connect Oura**. Cancel once and check that Home shows no scores. Try again and allow daily summaries.
+2. Compare today’s scores on Home with Oura. Pull to refresh after syncing. Select a past date in Health Center. A dash means no score for that date. If all three are missing, Health Center shows a message. ZenRun never substitutes another day’s scores.
+3. Open a run and a walk. Compare the Oura scores with the day each activity started. Check that the Apple Health section excludes heart readings and strength workouts that ended after the activity started. Importing a workout still requires a separate action.
 4. Revoke access in Oura. Refresh Home and check that the scores disappear. Reconnect in Health connections, then test **Disconnect Oura**. Without a network connection, ZenRun removes local access and asks you to confirm revocation in Oura.
 5. Sign out and try another ZenRun account. It should have no access to the first account’s scores. Signing out removes the local grant. To revoke the provider’s permission, disconnect before signing out or use Oura’s connected apps.
 
@@ -26,7 +26,7 @@ ZenRun shows today’s Oura Readiness, Sleep and Activity scores on Home. The co
 
 The app uses [Oura’s authorization code flow](https://cloud.ouraring.com/docs/authentication) with a random state and PKCE. Oura returns a code to the HTTPS callback. ZenRun forwards it to the fixed iOS callback `com.phaedrus75.runzen://oura/callback`. Only the initiating phone holds the verifier. The signed-in app uses the server for token exchange, renewal and revocation. The server stores no Oura grants or scores. The phone keeps the current grant in a device-only Keychain entry for the signed-in account.
 
-The phone requests `day,score` from Oura’s `daily_readiness`, `daily_sleep` and `daily_activity` endpoints. It uses the iPhone’s local calendar date. Oura’s `daily` permission covers more than the fields ZenRun displays. ZenRun keeps the readings in memory and does not send them to the Guide, Muse, social views or its own API.
+The phone requests `day,score` from Oura’s `daily_readiness`, `daily_sleep` and `daily_activity` endpoints. It uses the iPhone’s local calendar date for today, the date selected in Health Center or the start of the activity being viewed. Oura’s `daily` permission covers more than the fields ZenRun displays. ZenRun keeps the readings in memory and does not send them to the Guide, Muse, social views or its own API.
 
 ## Local checks
 

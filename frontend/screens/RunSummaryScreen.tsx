@@ -52,7 +52,7 @@ import {
 import { runApi, type MilestoneUnlock } from '../services/api';
 import { MilestoneUnlockSequence } from '../components/MilestoneUnlockSequence';
 import { CoachNoteCard } from '../components/CoachNoteCard';
-import { SleepBeforeRun } from '../components/JournalHealth';
+import { ActivityHealth } from '../components/JournalHealth';
 import { runStart } from '../services/journalHealth';
 import {
   PhotoEntry,
@@ -110,7 +110,7 @@ export function RunSummaryScreen({ navigation, route }: Props) {
   const [milestoneQueue, setMilestoneQueue] = useState<MilestoneUnlock[]>([]);
   const [showMilestoneSequence, setShowMilestoneSequence] = useState(false);
   const [savedRunId, setSavedRunId] = useState<number | null>(null);
-  const [sleepAnchor, setSleepAnchor] = useState<number | null>(null);
+  const [healthAnchor, setHealthAnchor] = useState<number | null>(snapshot?.startedAt ?? null);
 
   // Re-read the session whenever this screen gets focus (e.g. coming back
   // from the review screen with caption / delete edits).
@@ -184,7 +184,7 @@ export function RunSummaryScreen({ navigation, route }: Props) {
       // form is replaced by the coach's note. The milestone sequence still
       // overlays on top if there are unlocks; once dismissed the user lands
       // back on the saved view and taps "Done" to leave.
-      setSleepAnchor(snapshot.startedAt ?? runStart(run));
+      setHealthAnchor(snapshot.startedAt ?? runStart(run));
       setSavedRunId(run.id);
       const miles = run.milestone_unlocks ?? [];
       if (miles.length > 0) {
@@ -283,7 +283,7 @@ export function RunSummaryScreen({ navigation, route }: Props) {
             <Stat label="Pace"     value={pace} />
             <Stat label="Elevation" value={`${Math.round(snapshot.elevationGainM || 0)} m`} />
           </View>
-          {sleepAnchor != null && <SleepBeforeRun start={sleepAnchor} />}
+          {healthAnchor != null && <ActivityHealth kind="run" start={healthAnchor} />}
 
           {photos.length > 0 && (
             <Pressable onPress={goReviewPhotos} style={styles.photoSummary}>

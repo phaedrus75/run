@@ -37,6 +37,7 @@
         "LC_ALL": "en_US.UTF-8"
       },
       "ios": {
+        "channel": "production",
         "resourceClass": "m-medium",
         "scheme": "ZenRun"
       },

@@ -16,6 +16,7 @@ import {
   Animated,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -27,6 +28,8 @@ import { useNavigation } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { colors, radius, shadows, spacing, typography } from '../theme/colors';
 import { AndroidBackgroundTipModal } from './AndroidBackgroundTipModal';
+import { TodayHealth } from './JournalHealth';
+import { JOURNAL_V17 } from '../constants/journal';
 import { useAndroidGpsStartGate } from '../hooks/useAndroidGpsStartGate';
 
 const ACCENT = '#F97316'; // orange accent for run options
@@ -169,35 +172,40 @@ export function GoButton() {
           pointerEvents="box-none"
         >
           <View style={styles.handle} />
-          <Text style={styles.sheetTitle}>What would you like to do?</Text>
+          <ScrollView bounces={false}>
+            <Text style={styles.sheetTitle}>What would you like to do?</Text>
+            {visible && JOURNAL_V17 && (
+              <TodayHealth compact onPress={() => close(() => navigation.navigate('Home', { screen: 'HealthCenter' }))} />
+            )}
 
-          {OPTIONS.map((opt) => (
-            <Pressable
-              key={opt.label}
-              onPress={() => pick(opt)}
-              style={({ pressed }) => [
-                styles.option,
-                { transform: [{ scale: pressed ? 0.97 : 1 }] },
-              ]}
-            >
-              <View style={[styles.optIcon, { backgroundColor: opt.color + '18', borderColor: opt.color + '40' }]}>
-                {opt.iconFamily === 'material' ? (
-                  <MaterialCommunityIcons name={opt.icon as any} size={26} color={opt.color} />
-                ) : (
-                  <Ionicons name={opt.icon as any} size={24} color={opt.color} />
-                )}
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.optLabel}>{opt.label}</Text>
-                <Text style={styles.optSub}>{opt.sub}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
+            {OPTIONS.map((opt) => (
+              <Pressable
+                key={opt.label}
+                onPress={() => pick(opt)}
+                style={({ pressed }) => [
+                  styles.option,
+                  { transform: [{ scale: pressed ? 0.97 : 1 }] },
+                ]}
+              >
+                <View style={[styles.optIcon, { backgroundColor: opt.color + '18', borderColor: opt.color + '40' }]}>
+                  {opt.iconFamily === 'material' ? (
+                    <MaterialCommunityIcons name={opt.icon as any} size={26} color={opt.color} />
+                  ) : (
+                    <Ionicons name={opt.icon as any} size={24} color={opt.color} />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.optLabel}>{opt.label}</Text>
+                  <Text style={styles.optSub}>{opt.sub}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
+              </Pressable>
+            ))}
+
+            <Pressable onPress={() => close()} style={styles.cancelBtn}>
+              <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
-          ))}
-
-          <Pressable onPress={() => close()} style={styles.cancelBtn}>
-            <Text style={styles.cancelText}>Cancel</Text>
-          </Pressable>
+          </ScrollView>
         </Animated.View>
       </Modal>
 
@@ -283,6 +291,7 @@ const styles = StyleSheet.create({
   },
   sheet: {
     position: 'absolute',
+    maxHeight: '90%',
     bottom: 0,
     left: 0,
     right: 0,

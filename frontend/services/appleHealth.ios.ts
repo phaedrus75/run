@@ -41,7 +41,7 @@ import {
   type WorkoutRouteLocation,
 } from '@kingstinct/react-native-healthkit';
 import {
-  sleepSummary, stepSummary, strengthSummary, weightSummary,
+  latestHeartReading, sleepSummary, stepSummary, strengthSummary, weightSummary,
   type JournalReader, type JournalReaders, type Metric,
 } from './journalHealth';
 
@@ -585,6 +585,7 @@ function readSourceLabel(w: { sourceRevision?: unknown; device?: unknown; metada
   // empty (typical for auto-detected pedometer walks).
   const anyW: any = w;
 
+  if (/^Watch\d+,\d+$/i.test(anyW?.sourceRevision?.productType ?? '')) return 'Apple Watch';
   const deviceName = pickStringCandidate(anyW?.device?.name);
   if (deviceName) return deviceName;
 
@@ -621,8 +622,25 @@ function journalReader<K extends Metric>(
 }
 
 const SLEEP_IDENTIFIER = 'HKCategoryTypeIdentifierSleepAnalysis' as const;
+const RESTING_HEART = 'HKQuantityTypeIdentifierRestingHeartRate' as const;
+const HEART_VARIABILITY = 'HKQuantityTypeIdentifierHeartRateVariabilitySDNN' as const;
+
+function heartReader<K extends 'restingHeartRate' | 'hrv'>(metric: K) {
+  const resting = metric === 'restingHeartRate';
+  const identifier = resting ? RESTING_HEART : HEART_VARIABILITY;
+  return journalReader<K>(identifier, async window => {
+    const rows = await queryQuantitySamples(identifier, {
+      filter: { date: window }, unit: resting ? 'count/min' : 'ms', limit: 0,
+    });
+    return latestHeartReading<K>(window, rows.map(s => ({
+      date: s.startDate, end: s.endDate, quantity: s.quantity, source: readSourceLabel(s),
+    })));
+  });
+}
 
 export const appleJournalReaders: JournalReaders = {
+  restingHeartRate: heartReader('restingHeartRate'),
+  hrv: heartReader('hrv'),
   sleep: journalReader<'sleep'>(SLEEP_IDENTIFIER, async window => {
     const rows = await queryCategorySamples(SLEEP_IDENTIFIER, { filter: { date: window }, limit: 0 });
     const sleep = CategoryValueSleepAnalysis;
@@ -634,15 +652,16 @@ export const appleJournalReaders: JournalReaders = {
   steps: journalReader<'steps'>(STEP_COUNT_IDENTIFIER, async window => {
     // HealthKit resolves overlapping Watch, phone and third-party step samples.
     // Summing per-device totals here would count the same steps twice.
+    // Exclude intervals crossing the start of the workout being reviewed.
     const rows = await queryStatisticsCollectionForQuantity(
       STEP_COUNT_IDENTIFIER, ['cumulativeSum'], window.startDate, { day: 1 },
-      { unit: 'count', filter: { date: window } },
+      { unit: 'count', filter: { date: { ...window, strictEndDate: true } } },
     );
     return stepSummary(window, rows.flatMap(row => {
       if (!row.startDate || !row.sumQuantity) return [];
       const sources = row.sources ?? [];
-      const source = sources.length > 1 ? 'Multiple sources'
-        : readSourceLabel({ sourceRevision: { source: sources[0] } });
+      const source = [...new Set(sources.map(s => readSourceLabel({ sourceRevision: { source: s } })))]
+        .join(', ') || 'Apple Health';
       return [{ date: row.startDate, steps: row.sumQuantity.quantity, source }];
     }));
   }),

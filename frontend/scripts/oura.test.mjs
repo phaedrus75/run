@@ -76,8 +76,8 @@ function fixture(overrides = {}) {
     assert.equal(parsed.origin, 'https://api.ouraring.com');
     assert.match(path, /^\/v2\/usercollection\/daily_(sleep|activity|readiness)$/);
     assert.equal(options.headers['User-Agent'], 'ZenRun/1.7');
-    assert.equal(parsed.searchParams.get('start_date'), '2026-03-08');
-    assert.equal(parsed.searchParams.get('end_date'), '2026-03-09');
+    assert.equal(parsed.searchParams.get('start_date'), overrides.day ?? '2026-03-08');
+    assert.equal(parsed.searchParams.get('end_date'), overrides.next ?? '2026-03-09');
     assert.equal(parsed.searchParams.get('fields'), 'day,score');
     assert.equal(body, undefined);
     if (overrides.score) return overrides.score(path, authorization);
@@ -125,6 +125,16 @@ test('only consented local-day scores reach Home, even at a DST boundary', async
   assert.doesNotMatch(JSON.stringify([...prefs]), /ring-|85/);
   assert.doesNotMatch(JSON.stringify([...entries]), /score|readiness/);
   assert.doesNotMatch(JSON.stringify(requests.filter(r => r.url.startsWith(origin))), /readiness|85/);
+});
+
+test('an older run or walk uses only scores for its local start date', async () => {
+  const { reader } = fixture({ day: '2026-03-07', next: '2026-03-08', score: path => Response.json({ data: [
+    { day: '2026-03-08', score: 95 },
+    { day: '2026-03-07', score: path.endsWith('readiness') ? 67 : null },
+  ] }) });
+  await reader.requestAccess();
+  const result = await reader.read(journalWindow('ouraScores', new Date('2026-03-07T23:52:00')));
+  assert.deepEqual(result.value, { readiness: 67, sleep: null, activity: null });
 });
 
 test('missing or invalid scores never produce a made-up total', async () => {

@@ -36,6 +36,8 @@ import { PhotoHeroCarousel } from '../components/PhotoHeroCarousel';
 import { CoachNoteCard } from '../components/CoachNoteCard';
 import { SourcePill } from '../components/SourcePill';
 import { WorkoutMetricsCard } from '../components/WorkoutMetricsCard';
+import { ActivityHealth } from '../components/JournalHealth';
+import { runStart } from '../services/journalHealth';
 import {
   walkApi,
   walkPhotoApi,
@@ -371,6 +373,7 @@ export function WalkDetailScreen({ navigation, route }: Props) {
     );
   }
 
+  const healthAnchor = runStart(walk);
   const startedAt = walk.started_at ? new Date(walk.started_at) : null;
   const dateLabel = startedAt
     ? startedAt.toLocaleDateString(undefined, {
@@ -520,6 +523,7 @@ export function WalkDetailScreen({ navigation, route }: Props) {
             hrZonesJson={walk.hr_zones_json}
             hrRecoveryBpm={walk.hr_recovery_bpm}
           />
+          {healthAnchor != null && <ActivityHealth kind="walk" start={healthAnchor} />}
         </View>
 
         {walk.notes ? (

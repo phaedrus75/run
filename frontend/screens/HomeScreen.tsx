@@ -42,7 +42,7 @@ import { AchievementDetailModal } from '../components/AchievementDetailModal';
 import { MilestoneUnlockSequence } from '../components/MilestoneUnlockSequence';
 import { AppHeader } from '../components/AppHeader';
 import { WeeklyReflection } from '../components/WeeklyReflection';
-import { OuraToday, StepsWeek } from '../components/JournalHealth';
+import { TodayHealth } from '../components/JournalHealth';
 import { CoachTodayCard } from '../components/CoachTodayCard';
 import { CoachChatSheet } from '../components/CoachChatSheet';
 import { StartCoachRunModal } from '../components/StartCoachRunModal';
@@ -312,6 +312,9 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
           refreshKey={activityRevision}
           onPress={(j) => navigation.navigate('JourneyDetail', { journeyId: j.id })}
         />
+        {JOURNAL_V17 && (
+          <TodayHealth refresh={healthRefresh} onPress={() => navigation.navigate('HealthCenter')} />
+        )}
 
         {/* 🧠 Coach's note for today — quiet by default, only renders if opted in */}
         <CoachTodayCard
@@ -487,8 +490,6 @@ export function HomeScreen({ navigation }: HomeScreenProps) {
           runsThisWeek={stats?.runs_this_week || 0}
           kmThisWeek={stats?.km_this_week || 0}
         />
-        <StepsWeek refresh={healthRefresh} />
-        <OuraToday refresh={healthRefresh} />
 
         {/* Seasonal Markers */}
         {seasonalMarkers.length > 0 && (

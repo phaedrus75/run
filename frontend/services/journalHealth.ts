@@ -1,10 +1,12 @@
 // Only the reader sees individual samples. Screens get a summary or no data.
 export type HealthWindow = { startDate: Date; endDate: Date };
-export type StepDay = { date: Date; steps: number | null; today: boolean };
+export type StepDay = { date: Date; steps: number | null; today: boolean; source?: string };
 export type JournalValues = {
   ouraScores: { readiness: number | null; sleep: number | null; activity: number | null };
   steps: StepDay[];
   sleep: number; // minutes asleep
+  restingHeartRate: number; // latest bpm that day
+  hrv: number; // latest heart rate variability (SDNN) in milliseconds
   strength: number; // completed sessions
   weight: number; // change in pounds, the journal's existing unit
 };
@@ -12,6 +14,7 @@ export type Metric = keyof JournalValues;
 export type Reading<K extends Metric> = {
   window: HealthWindow;
   source: string;
+  sources?: string[];
   latest: Date;
   value: JournalValues[K] | null; // e.g. one weigh-in isn't a trend
 };
@@ -48,9 +51,16 @@ export function journalWeekStart(anchor: Date): Date {
   return monday;
 }
 
+// A historical review includes the selected local day, never any of the next
+// day. Leave today's anchor unset so refresh always reads up to the current time.
+export function reviewAnchor(day: number, today: number): number | undefined {
+  if (day >= today) return undefined;
+  return new Date(day).setHours(23, 59, 59, 999);
+}
+
 export function journalWindow(metric: Metric, anchor: Date): HealthWindow {
   const endDate = new Date(anchor);
-  if (metric === 'ouraScores') {
+  if (metric === 'ouraScores' || metric === 'restingHeartRate' || metric === 'hrv') {
     const startDate = new Date(anchor);
     startDate.setHours(0, 0, 0, 0);
     return { startDate, endDate };
@@ -65,12 +75,13 @@ export function journalWindow(metric: Metric, anchor: Date): HealthWindow {
 
 export function runStart(run: {
   started_at?: string | null;
-  completed_at: string;
+  completed_at?: string | null;
+  ended_at?: string | null;
   duration_seconds: number;
   source?: string | null;
 }): number | null {
-  const stamp = run.started_at || run.completed_at;
-  if (!/[T ]\d\d:\d\d/.test(stamp)) return null;
+  const stamp = run.started_at || run.completed_at || run.ended_at;
+  if (!stamp || !/[T ]\d\d:\d\d/.test(stamp)) return null;
   // Legacy API dates without a suffix are UTC.
   const time = Date.parse(/Z$|[+-]\d\d:?\d\d$/i.test(stamp) ? stamp : `${stamp}Z`);
   if (!Number.isFinite(time)) return null;
@@ -86,11 +97,21 @@ function summarise<K extends Metric>(
 ): Reading<K> | null {
   if (!samples.length) return null;
   const latest = samples.reduce((a, b) => a.date > b.date ? a : b);
-  const multiple = samples.some(s => s.source !== latest.source);
-  return { window, value, latest: latest.date, source: multiple ? 'Multiple sources' : latest.source };
+  const sources = [...new Set(samples.map(s => s.source))];
+  return { window, value, latest: latest.date, sources, source: sources.length > 1 ? 'Multiple sources' : latest.source };
 }
 
 type Interval = Sample & { end: Date };
+
+export function latestHeartReading<K extends 'restingHeartRate' | 'hrv'>(
+  window: HealthWindow, samples: (Interval & { quantity: number })[],
+): Reading<K> | null {
+  // A later measurement on the same day must never appear as pre-run context.
+  const latest = samples.filter(s => s.date >= window.startDate && s.end >= s.date && s.end <= window.endDate
+    && Number.isFinite(s.quantity) && s.quantity > 0).sort((a, b) => +b.end - +a.end)[0];
+  if (!latest) return null;
+  return { window, latest: latest.end, source: latest.source, value: Math.round(latest.quantity) };
+}
 
 export function sleepSummary(window: HealthWindow, asleep: Interval[]): Reading<'sleep'> | null {
   const samples: Sample[] = [];
@@ -120,6 +141,7 @@ export function stepSummary(window: HealthWindow, totals: (Sample & { steps: num
     const day = days.find(d => d.date.toDateString() === total.date.toDateString());
     if (!day) continue;
     day.steps = Math.round(total.steps);
+    day.source = total.source;
     samples.push(total);
   }
   return summarise<'steps'>(window, samples, days);

@@ -43,6 +43,7 @@ import {
 import { walkApi, type MilestoneUnlock } from '../services/api';
 import { MilestoneUnlockSequence } from '../components/MilestoneUnlockSequence';
 import { CoachNoteCard } from '../components/CoachNoteCard';
+import { ActivityHealth } from '../components/JournalHealth';
 import {
   PhotoEntry,
   linkActivityId,
@@ -272,6 +273,7 @@ export function WalkSummaryScreen({ navigation, route }: Props) {
               value={`${Math.round(snapshot.elevationGainM || 0)} m`}
             />
           </View>
+          {snapshot.startedAt != null && <ActivityHealth kind="walk" start={snapshot.startedAt} />}
 
           {photos.length > 0 && (
             <Pressable onPress={goReviewPhotos} style={styles.photoSummary}>

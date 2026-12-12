@@ -17,7 +17,8 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.phaedrus75.runzen",
-      "buildNumber": "53",
+      "buildNumber": "54",
+      "runtimeVersion": { "policy": "nativeVersion" },
       "appleTeamId": "45WAZFV76R",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -113,7 +114,7 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "ZenRun can import workouts and fitness metrics. You can also show sleep before a run, daily steps, strength sessions and weight changes in your journal on this iPhone.",
+          "NSHealthShareUsageDescription": "ZenRun can import workouts and fitness metrics. Choose sleep, steps, resting heart rate, heart rate variability, strength sessions and weight changes to review alongside your runs and walks on this iPhone.",
           "NSHealthUpdateUsageDescription": "ZenRun stores your workouts so you can review them later. The actual recording happens on your Apple Watch.",
           "background": false
         }
