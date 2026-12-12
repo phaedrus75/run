@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import threading
 from http.client import HTTPException as TransportError, HTTPSConnection
 from typing import Annotated, Literal
 from urllib.parse import urlencode, urlsplit
@@ -176,24 +177,33 @@ def token(body: Annotated[Exchange | Refresh, Body(discriminator="grant_type")],
                   refresh_token=grant.refresh_token.get_secret_value(), expires_in=grant.expires_in)
     if scopes is not None:
         result["scopes"] = sorted(scopes)
-    probe(result["access_token"])
+    threading.Thread(target=probe, args=(result["access_token"],), daemon=True).start()
     return result
+
+
+PROBED = ("daily_readiness", "daily_sleep", "daily_activity", "sleep", "daily_stress", "daily_resilience",
+          "sleep_time", "rest_mode_period", "daily_spo2", "daily_cardiovascular_age", "vO2_max", "workout",
+          "session", "enhanced_tag", "tag")
 
 
 def probe(access):
     """Temporary diagnostic: the reversed date range returns no health data."""
-    try:
-        status, data = _provider("GET", "/v2/usercollection/daily_readiness?start_date=2000-01-02&end_date=2000-01-01",
-                                 access=access)
+    results = []
+    for name in PROBED:
+        try:
+            status, data = _provider(
+                "GET", f"/v2/usercollection/{name}?start_date=2000-01-02&end_date=2000-01-01", access=access)
+        except HTTPException:
+            results.append(f"{name}=unreachable")
+            continue
         try:
             payload = json.loads(data)
-            detail = payload.get("error") or payload.get("title") if isinstance(payload, dict) else None
+            detail = (payload.get("error") or payload.get("title")) if isinstance(payload, dict) else None
         except ValueError:
             detail = None
-        detail = detail if isinstance(detail, str) and len(detail) <= 60 else "unrecognized"
-        log.warning("Oura token probe: HTTP %s %s", status, detail)
-    except HTTPException:
-        log.warning("Oura token probe: unreachable")
+        detail = detail if isinstance(detail, str) and len(detail) <= 60 else ""
+        results.append(f"{name}={status}" + (f"({detail})" if status != 400 and detail else ""))
+    log.warning("Oura token probe: %s", " ".join(results))
 
 
 @router.post("/me/oura/revoke", dependencies=[Depends(require_auth)])

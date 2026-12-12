@@ -31,6 +31,7 @@ class OuraTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, ZENRUN_OURA_ENABLED="1", OURA_CLIENT_ID="test-id",
                                      OURA_CLIENT_SECRET="server-only", OURA_ORIGIN="https://test.invalid"))
+        self.enterContext(patch("oura.probe"))
         self.client = self.enterContext(TestClient(self.api.app))
         self.login = {"Authorization": "Bearer " + self.api.create_access_token({"sub": "1"})}
         self.transport = self.enterContext(patch.object(self.api.oura, "HTTPSConnection"))
@@ -88,7 +89,7 @@ class OuraTests(unittest.TestCase):
             self.assertEqual(response.json(), self.grant)
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.transport.assert_called_with("api.ouraring.com", timeout=8)
-            args, kwargs = self.connection.request.call_args_list[-2]
+            args, kwargs = self.connection.request.call_args
             self.assertEqual(args, ("POST", "/oauth/token"))
             self.assertTrue(kwargs["headers"]["User-Agent"])
             form = {k: v[0] for k, v in parse_qs(kwargs["body"]).items()}
