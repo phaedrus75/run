@@ -12,16 +12,21 @@
 
 import React from 'react';
 import { Platform, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { ANDROID_MAPS_ENABLED } from '../constants/androidPhase1';
 import { colors, radius, typography } from '../theme/colors';
+
+const androidMapsStubbed = Platform.OS === 'android' && !ANDROID_MAPS_ENABLED;
 
 let AppleMaps: any = null;
 let GoogleMaps: any = null;
-try {
-  const expoMaps = require('expo-maps');
-  AppleMaps = expoMaps.AppleMaps;
-  GoogleMaps = expoMaps.GoogleMaps;
-} catch {
-  // expo-maps not available (e.g. web build).
+if (!androidMapsStubbed) {
+  try {
+    const expoMaps = require('expo-maps');
+    AppleMaps = expoMaps.AppleMaps;
+    GoogleMaps = expoMaps.GoogleMaps;
+  } catch {
+    // expo-maps not available (e.g. web build or Phase 1 Android).
+  }
 }
 
 export interface MapPoint {
@@ -100,9 +105,13 @@ export const WalkMap = React.forwardRef<any, WalkMapProps>(function WalkMap(
   if (!AppleMaps && !GoogleMaps) {
     return (
       <View style={[styles.placeholder, style]}>
-        <Text style={styles.placeholderTitle}>Map preview</Text>
+        <Text style={styles.placeholderTitle}>
+          {androidMapsStubbed ? 'Route tracking' : 'Map preview'}
+        </Text>
         <Text style={styles.placeholderHint}>
-          Open this build on an iOS or Android device to see the map.
+          {androidMapsStubbed
+            ? 'Map view is coming soon on Android. Your route is still recorded.'
+            : 'Open this build on an iOS or Android device to see the map.'}
         </Text>
         {route && route.length > 0 && (
           <Text style={styles.placeholderHint}>

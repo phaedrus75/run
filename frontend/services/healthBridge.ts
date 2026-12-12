@@ -5,7 +5,7 @@
 
 import { Platform } from 'react-native';
 import * as appleHealth from './appleHealth.ios';
-import * as healthConnect from './healthConnect';
+import { ANDROID_HEALTH_CONNECT_ENABLED } from '../constants/androidPhase1';
 
 export type {
   HealthActivityType,
@@ -15,13 +15,22 @@ export type {
   ImportableVo2Max,
 } from './healthTypes';
 
-const impl = Platform.OS === 'ios' ? appleHealth : healthConnect;
+function androidImpl() {
+  if (ANDROID_HEALTH_CONNECT_ENABLED) {
+    return require('./healthConnect') as typeof import('./healthConnect');
+  }
+  return require('./appleHealth.android') as typeof import('./appleHealth.android');
+}
+
+const impl = Platform.OS === 'ios' ? appleHealth : androidImpl();
 
 export const isApplePlatform = appleHealth.isApplePlatform;
-export const isAndroidPlatform = healthConnect.isAndroidPlatform;
+export const isAndroidPlatform = (): boolean => Platform.OS === 'android';
 
 export function isHealthPlatform(): boolean {
-  return Platform.OS === 'ios' || Platform.OS === 'android';
+  if (Platform.OS === 'ios') return true;
+  if (Platform.OS === 'android') return ANDROID_HEALTH_CONNECT_ENABLED;
+  return false;
 }
 
 /** Human-readable name for the platform health system. */
@@ -40,8 +49,12 @@ export async function requestAuth(): Promise<boolean> {
 }
 
 export function openHealthSettings(): void {
-  if (Platform.OS === 'android' && healthConnect.openHealthSettings) {
-    healthConnect.openHealthSettings();
+  if (
+    Platform.OS === 'android' &&
+    ANDROID_HEALTH_CONNECT_ENABLED &&
+    'openHealthSettings' in impl
+  ) {
+    (impl as typeof import('./healthConnect')).openHealthSettings();
   }
 }
 
@@ -92,9 +105,12 @@ export async function autoSyncWeightsFromHealth(
 }
 
 export async function listImportableVo2Max(
-  options?: Parameters<typeof healthConnect.listImportableVo2Max>[0],
+  options?: Parameters<typeof appleHealth.listImportableVo2Max>[0],
 ) {
-  return impl.listImportableVo2Max(options as any);
+  const fn = impl.listImportableVo2Max as (
+    opts?: Parameters<typeof appleHealth.listImportableVo2Max>[0],
+  ) => ReturnType<typeof appleHealth.listImportableVo2Max>;
+  return fn(options);
 }
 
 export async function importVo2Max(

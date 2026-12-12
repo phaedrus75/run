@@ -1,3 +1,11 @@
+# Local secrets (Maps key, etc.)
+.env
+.env.*
+!.env.example
+
+# Play submit key (also listed in repo root .gitignore)
+google-service-account.json
+
 # Generated native projects (Expo CNG / EAS Build — do not commit)
 ios/
 android/
