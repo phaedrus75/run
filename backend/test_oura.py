@@ -31,7 +31,6 @@ class OuraTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, ZENRUN_OURA_ENABLED="1", OURA_CLIENT_ID="test-id",
                                      OURA_CLIENT_SECRET="server-only", OURA_ORIGIN="https://test.invalid"))
-        self.enterContext(patch("oura.probe"))
         self.client = self.enterContext(TestClient(self.api.app))
         self.login = {"Authorization": "Bearer " + self.api.create_access_token({"sub": "1"})}
         self.transport = self.enterContext(patch.object(self.api.oura, "HTTPSConnection"))

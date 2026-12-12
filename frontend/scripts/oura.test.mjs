@@ -506,6 +506,16 @@ test('late refresh after disconnect cannot resurrect a grant', async () => {
   assert.equal(entries.size, 0);
 });
 
+test('a 401 from an optional collection is a missing permission, not an expired grant', async () => {
+  const { reader, requests } = fixture({
+    collection: name => name === 'daily_resilience' ? new Response(null, { status: 401 }) : Response.json({ data: [] }),
+  });
+  await reader.requestAccess();
+  const report = await reader.report('2026-03-08', 7, new AbortController().signal);
+  assert.deepEqual(report.issues, { daily_resilience: 'permission' });
+  assert.equal(requests.filter(r => r.body?.grant_type === 'refresh_token').length, 0);
+});
+
 test('a revoked grant triggers one renewal, while membership and rate errors never do', async () => {
   for (const [status, reason] of [[401, 'reconnect'], [403, 'permission'], [429, 'limited']]) {
     const { reader, requests } = fixture({

@@ -224,6 +224,8 @@ async function readCollection(key: Collection, day: string, first: string, selec
   }
 }
 
+const core = new Set<Collection>(['daily_readiness', 'daily_sleep', 'daily_activity', 'sleep']);
+
 async function readReport(grant: OuraGrant, day: string, period: ReportPeriod,
   signal: AbortSignal, current: () => boolean): Promise<Report> {
   const scopes = grant.scopes ?? ['daily'];
@@ -243,7 +245,10 @@ async function readReport(grant: OuraGrant, day: string, period: ReportPeriod,
       try {
         report.rows[key] = await readCollection(key, day, first, selection[key], grant.access, signal, () => current() && !stopped);
       } catch (error) {
-        const reason = error instanceof OuraError ? error.reason : 'retry';
+        let reason = error instanceof OuraError ? error.reason : 'retry';
+        // Oura answers 401, not 403, for collections outside the granted scopes,
+        // and daily_resilience needs a scope Oura does not document.
+        if (reason === 'reconnect' && !core.has(key)) reason = 'permission';
         if (reason === 'reconnect') { stopped = true; throw error; }
         if (reason === 'limited') {
           stopped = true;
